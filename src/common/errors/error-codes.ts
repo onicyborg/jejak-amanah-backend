@@ -1,0 +1,83 @@
+// Dibuat dari docs/03-srs.md §15. Tambah kode baru di SRS dulu, lalu di sini.
+export const ERROR_CODES = {
+  VALIDATION_ERROR: { status: 400, message: 'Data belum lengkap atau tidak valid.' },
+  UNAUTHENTICATED: { status: 401, message: 'Sesi berakhir. Silakan masuk lagi.' },
+  INVALID_CREDENTIALS: { status: 401, message: 'Nomor HP atau kata sandi salah.' },
+  FORBIDDEN: { status: 403, message: 'Anda tidak punya akses untuk tindakan ini.' },
+  NOT_FOUND: { status: 404, message: 'Data tidak ditemukan.' },
+  ALREADY_EXISTS: { status: 409, message: 'Data ini sudah terdaftar. Periksa kembali isian yang ditandai.' },
+  IDEMPOTENCY_IN_PROGRESS: { status: 409, message: 'Permintaan yang sama sedang diproses. Tunggu sebentar.' },
+  IDEMPOTENCY_KEY_REUSED: {
+    status: 422,
+    message: 'Permintaan ini sudah pernah dikirim dengan isi berbeda. Muat ulang lalu coba lagi.',
+  },
+  WEB_ROLE_NOT_ALLOWED: { status: 403, message: 'Akun tim lapangan hanya bisa dipakai di aplikasi Android.' },
+  PLATFORM_NOT_ALLOWED: { status: 403, message: 'Fitur ini hanya tersedia di web.' },
+  MODE_REQUIRED: { status: 428, message: 'Pilih dulu mau masuk sebagai Tim lapangan atau Bendahara.' },
+  PASSWORD_CHANGE_REQUIRED: { status: 403, message: 'Ganti kata sandi terlebih dahulu.' },
+  TOTP_SETUP_REQUIRED: { status: 403, message: 'Aktifkan Google Authenticator terlebih dahulu.' },
+  TOTP_INVALID: {
+    status: 422,
+    message: 'Kode salah atau kedaluwarsa. Buka Google Authenticator dan masukkan kode terbaru.',
+  },
+  TOTP_REPLAYED: { status: 422, message: 'Kode ini sudah dipakai. Tunggu kode berikutnya.' },
+  TOTP_LOCKED: { status: 423, message: 'Terlalu banyak percobaan. Coba lagi dalam 15 menit.' },
+  TOTP_ALREADY_ACTIVE: {
+    status: 409,
+    message: 'Kode keamanan sudah aktif. Minta super admin meresetnya bila perlu diganti.',
+  },
+  TRIP_ALREADY_ACTIVE: { status: 409, message: 'Anda masih punya perjalanan yang belum selesai.' },
+  TRIP_BEFORE_PHOTO_REQUIRED: {
+    status: 422,
+    message: 'Foto dana yang dibawa wajib diambil sebelum berangkat.',
+  },
+  TRIP_AFTER_PHOTO_REQUIRED: { status: 422, message: 'Foto dana sesudah perjalanan wajib diambil.' },
+  PICKUP_DUPLICATE: { status: 409, message: 'Kotak ini sudah dicatat di perjalanan ini.' },
+  TRIP_NOT_EDITABLE: { status: 409, message: 'Perjalanan ini sudah selesai dan tidak bisa diubah lagi.' },
+  TRIP_HAS_PICKUPS: {
+    status: 409,
+    message: 'Perjalanan yang sudah ada pengambilan tidak bisa dibatalkan. Selesaikan perjalanannya.',
+  },
+  CYCLE_NOT_COUNTABLE: { status: 409, message: 'Belum ada perjalanan selesai di kas ini untuk dihitung.' },
+  CASH_TRANSFER_PENDING: { status: 409, message: 'Masih ada pemindahan kas yang menunggu konfirmasi.' },
+  CASH_TRANSFER_RESOLVED: { status: 409, message: 'Pemindahan kas ini sudah dijawab.' },
+  COUNTING_EXPIRED: {
+    status: 410,
+    message: 'Waktu konfirmasi saksi sudah habis. Ulangi penghitungan.',
+  },
+  CYCLE_HAS_ACTIVE_TRIP: {
+    status: 409,
+    message: 'Selesaikan perjalanan yang sedang berjalan sebelum menghitung.',
+  },
+  DENOMINATION_MISMATCH: { status: 422, message: 'Total rincian pecahan tidak sama dengan nominal.' },
+  HANDOVER_NOT_HOLDER: { status: 403, message: 'Anda bukan pemegang batch ini.' },
+  BATCH_IN_HANDOVER: { status: 409, message: 'Batch sedang dalam proses serah terima lain.' },
+  HANDOVER_INVALID_RECEIVER: { status: 422, message: 'Penerima tidak valid.' },
+  HANDOVER_EXPIRED: { status: 410, message: 'Serah terima sudah kedaluwarsa. Minta pemberi membuat ulang.' },
+  HANDOVER_ALREADY_RESPONDED: { status: 409, message: 'Serah terima ini sudah dikonfirmasi.' },
+  REPORT_NOT_READY: { status: 409, message: 'Laporan belum selesai dibuat. Tunggu sebentar lalu coba lagi.' },
+  DEPOSIT_ALREADY_VERIFIED: {
+    status: 409,
+    message: 'Setoran ini sudah diverifikasi atau sudah ditandai perlu perbaikan.',
+  },
+  REASON_REQUIRED: { status: 422, message: 'Alasan wajib diisi.' },
+  SELF_VERIFICATION_FORBIDDEN: { status: 403, message: 'Setoran tidak boleh diverifikasi oleh pembuatnya.' },
+  USER_HOLDS_FUNDS: { status: 409, message: 'User masih memegang dana dan tidak bisa dinonaktifkan.' },
+  MEDIA_NOT_READY: { status: 422, message: 'Foto belum selesai diunggah.' },
+  MEDIA_SOURCE_INVALID: { status: 422, message: 'Foto bukti harus diambil dari kamera aplikasi.' },
+  MEDIA_HASH_MISMATCH: { status: 422, message: 'Foto rusak saat diunggah. Coba lagi.' },
+  MEDIA_ALREADY_USED: { status: 409, message: 'Foto ini sudah dipakai untuk data lain. Ambil foto baru.' },
+  DUPLICATE_REASON_REQUIRED: {
+    status: 422,
+    message: 'Ada kotak lain di dekat lokasi ini. Tulis alasan jika ini memang kotak yang berbeda.',
+  },
+  UPGRADE_REQUIRED: { status: 426, message: 'Perbarui aplikasi untuk melanjutkan.' },
+  RATE_LIMITED: { status: 429, message: 'Terlalu banyak permintaan. Coba lagi sebentar.' },
+  INTERNAL_ERROR: { status: 500, message: 'Terjadi kesalahan di server. Coba lagi beberapa saat lagi.' },
+  GEOCODING_UNAVAILABLE: {
+    status: 503,
+    message: 'Alamat otomatis tidak tersedia. Isi alamat secara manual.',
+  },
+} as const;
+
+export type ErrorCode = keyof typeof ERROR_CODES;

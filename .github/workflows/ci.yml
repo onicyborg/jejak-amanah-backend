@@ -1,0 +1,46 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgis/postgis:18-3.6
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
+      redis:
+        image: redis:8
+        ports: ["6379:6379"]
+    env:
+      DATABASE_URL: postgresql://jejak_app:jejak_app@localhost:5432/jejak_amanah
+      DATABASE_URL_MIGRATE: postgresql://postgres:postgres@localhost:5432/jejak_amanah
+      DATABASE_URL_TEST: postgresql://jejak_app:jejak_app@localhost:5432/jejak_amanah_test
+      DATABASE_URL_TEST_MIGRATE: postgresql://postgres:postgres@localhost:5432/jejak_amanah_test
+      REDIS_URL: redis://localhost:6379/0
+      PGPORT: "5432"
+      # Nilai khusus CI (bukan rahasia server).
+      JWT_SECRET: ci-only-jwt-secret-not-for-servers-000000000000
+      TOTP_ENC_KEY: MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      - run: corepack enable
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm lint
+      - run: pnpm typecheck
+      - run: pnpm test
+      - run: pnpm db:setup
+      - run: pnpm test:e2e
+      # Kontrak harus ikut di-commit setiap API berubah (skill jejak-amanah-kontrak-api).
+      - name: openapi.json sudah terbaru
+        run: pnpm openapi:export && git diff --exit-code openapi.json

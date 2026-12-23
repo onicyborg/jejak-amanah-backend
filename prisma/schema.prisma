@@ -1,0 +1,1005 @@
+// Skema Jejak Amanah. Sumber kebenaran desain: docs/03-srs.md §7 dan docs/erd/jejak-amanah.dbml.
+// Konvensi: PK UUIDv7, timestamptz (UTC), snake_case di database, uang BigInt rupiah.
+// SQL yang tidak bisa ditulis di Prisma (PostGIS, trigger, indeks parsial, izin) ada di prisma/sql/
+// dan disalin ke migrasi yang membutuhkannya.
+
+generator client {
+  provider     = "prisma-client"
+  output       = "../src/generated/prisma"
+  moduleFormat = "cjs"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum ActingMode {
+  WEB
+  FIELD_TEAM
+  TREASURER
+
+  @@map("acting_mode")
+}
+
+/// Pengaturan sistem (SRS §14). Nilai default diisi oleh prisma/seed.ts.
+model Setting {
+  key       String   @id @db.VarChar(80)
+  value     Json
+  updatedBy String?  @map("updated_by") @db.Uuid
+  updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz
+
+  @@map("settings")
+}
+
+/// Nomor urut kode (BR-29), dinaikkan atomik dengan UPDATE … RETURNING.
+model CodeSequence {
+  id        String @id @default(uuid(7)) @db.Uuid
+  scope     String @unique @db.VarChar(20)
+  lastValue Int    @default(0) @map("last_value")
+
+  @@map("code_sequences")
+}
+
+/// Log audit append-only (FR-AUD-001..003). Relasi ke users/user_devices ditambahkan di Fase 1.
+model AuditLog {
+  id         String      @id @default(uuid(7)) @db.Uuid
+  actorId    String?     @map("actor_id") @db.Uuid
+  action     String      @db.VarChar(60)
+  entityType String?     @map("entity_type") @db.VarChar(40)
+  entityId   String?     @map("entity_id") @db.Uuid
+  before     Json?
+  after      Json?
+  ip         String?     @db.Inet
+  userAgent  String?     @map("user_agent")
+  deviceId   String?     @map("device_id") @db.Uuid
+  actingMode ActingMode? @map("acting_mode")
+  createdAt  DateTime    @default(now()) @map("created_at") @db.Timestamptz
+
+  @@index([entityType, entityId])
+  @@index([actorId, createdAt])
+  @@index([actingMode, createdAt])
+  @@map("audit_logs")
+}
+
+enum UserRole {
+  SUPER_ADMIN
+  FIELD_TEAM
+  TREASURER
+
+  @@map("user_role")
+}
+
+enum UserStatus {
+  ACTIVE
+  INACTIVE
+
+  @@map("user_status")
+}
+
+enum DevicePlatform {
+  ANDROID
+  WEB
+
+  @@map("device_platform")
+}
+
+enum RoleMode {
+  FIELD_TEAM
+  TREASURER
+
+  @@map("role_mode")
+}
+
+/// Area/zona kotak. `code` dipakai di kode kotak otomatis JA-{KODE}-{NNNN}.
+model Area {
+  id          String    @id @default(uuid(7)) @db.Uuid
+  code        String    @unique @db.VarChar(10)
+  name        String    @db.VarChar(100)
+  description String?
+  isActive    Boolean   @default(true) @map("is_active")
+  boxSeq      Int       @default(0) @map("box_seq")
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt   DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz
+  deletedAt   DateTime? @map("deleted_at") @db.Timestamptz
+
+  users User[]
+  boxes Box[]
+
+  @@map("areas")
+}
+
+/// BR-22: user yang masih memegang batch/siklus terbuka tidak bisa dinonaktifkan.
+model User {
+  id                 String     @id @default(uuid(7)) @db.Uuid
+  fullName           String     @map("full_name") @db.VarChar(120)
+  nickname           String?    @db.VarChar(50)
+  phone              String     @unique @db.VarChar(20)
+  username           String?    @unique @db.VarChar(50)
+  passwordHash       String     @map("password_hash")
+  role               UserRole
+  defaultAreaId      String?    @map("default_area_id") @db.Uuid
+  status             UserStatus @default(ACTIVE)
+  mustChangePassword Boolean    @default(true) @map("must_change_password")
+  /// AES-256-GCM: [versi kunci 1 B][IV 12 B][tag 16 B][ciphertext] (NFR-SEC-03)
+  totpSecretEnc      Bytes?     @map("totp_secret_enc")
+  totpEnabledAt      DateTime?  @map("totp_enabled_at") @db.Timestamptz
+  /// Anti-replay (BR-12, FR-AUTH-009)
+  totpLastUsedStep   BigInt?    @map("totp_last_used_step")
+  totpFailedCount    Int        @default(0) @map("totp_failed_count")
+  totpLockedUntil    DateTime?  @map("totp_locked_until") @db.Timestamptz
+  lastLoginAt        DateTime?  @map("last_login_at") @db.Timestamptz
+  createdAt          DateTime   @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt          DateTime   @default(now()) @updatedAt @map("updated_at") @db.Timestamptz
+
+  defaultArea   Area?            @relation(fields: [defaultAreaId], references: [id])
+  devices       UserDevice[]
+  backupCodes   UserBackupCode[]
+  media         Media[]
+  boxesCreated  Box[]            @relation("BoxCreatedBy")
+  boxesVerified Box[]            @relation("BoxVerifiedBy")
+  boxPhotos     BoxPhoto[]
+  boxHistories  BoxHistory[]
+
+  teamsKeeping       Team[]                  @relation("TeamCashKeeper")
+  teamMemberships    TeamMember[]
+  tripsHeld          Trip[]                  @relation("TripHolder")
+  tripsKept          Trip[]                  @relation("TripCashKeeper")
+  tripMemberships    TripMember[]
+  cashCycles         CashCycle[]             @relation("CashCycleHolder")
+  cashEventsFrom     CashCycleCustodyEvent[] @relation("CashEventFrom")
+  cashEventsTo       CashCycleCustodyEvent[] @relation("CashEventTo")
+  batchesCounted     Batch[]                 @relation("BatchCountedBy")
+  batchesWitnessed   Batch[]                 @relation("BatchWitness")
+  batchesHeld        Batch[]                 @relation("BatchHolder")
+  batchEventsFrom    BatchCustodyEvent[]     @relation("BatchEventFrom")
+  batchEventsTo      BatchCustodyEvent[]     @relation("BatchEventTo")
+  handoversGiven     Handover[]              @relation("HandoverGiver")
+  handoversReceived  Handover[]              @relation("HandoverReceiver")
+  depositsCreated    BankDeposit[]           @relation("DepositCreatedBy")
+  depositsVerified   BankDeposit[]           @relation("DepositVerifiedBy")
+  alertsAbout        Alert[]                 @relation("AlertSubject")
+  alertsAcknowledged Alert[]                 @relation("AlertAcknowledger")
+  reportJobs         ReportJob[]
+  notifications      Notification[]
+
+  @@index([role, status])
+  @@map("users")
+}
+
+/// Satu baris per instalasi aplikasi/browser. Refresh token terikat ke baris ini (FR-AUTH-005).
+model UserDevice {
+  id                  String         @id @default(uuid(7)) @db.Uuid
+  userId              String         @map("user_id") @db.Uuid
+  deviceUid           String         @unique @map("device_uid") @db.VarChar(100)
+  platform            DevicePlatform
+  model               String?        @db.VarChar(100)
+  appVersion          String?        @map("app_version") @db.VarChar(20)
+  fcmToken            String?        @map("fcm_token")
+  refreshTokenHash    String?        @map("refresh_token_hash")
+  tokenFamilyId       String?        @map("token_family_id") @db.Uuid
+  /// Hanya untuk SA di ANDROID (BR-32)
+  activeMode          RoleMode?      @map("active_mode")
+  activeModeChangedAt DateTime?      @map("active_mode_changed_at") @db.Timestamptz
+  lastSeenAt          DateTime?      @map("last_seen_at") @db.Timestamptz
+  revokedAt           DateTime?      @map("revoked_at") @db.Timestamptz
+  createdAt           DateTime       @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt           DateTime       @default(now()) @updatedAt @map("updated_at") @db.Timestamptz
+
+  user  User    @relation(fields: [userId], references: [id])
+  media Media[]
+
+  @@index([userId])
+  @@map("user_devices")
+}
+
+model UserBackupCode {
+  id        String    @id @default(uuid(7)) @db.Uuid
+  userId    String    @map("user_id") @db.Uuid
+  codeHash  String    @map("code_hash")
+  usedAt    DateTime? @map("used_at") @db.Timestamptz
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz
+
+  user User @relation(fields: [userId], references: [id])
+
+  @@index([userId])
+  @@map("user_backup_codes")
+}
+
+enum MediaSource {
+  CAMERA
+  GALLERY
+  /// Dibuat server, mis. PDF tanda terima serah terima (FR-HO-010)
+  SYSTEM
+
+  @@map("media_source")
+}
+
+enum MediaPurpose {
+  BOX
+  PICKUP
+  CASH_BEFORE
+  CASH_AFTER
+  COUNTING
+  HANDOVER_GIVE
+  HANDOVER_RECEIVE
+  CASH_TRANSFER
+  BANK_SLIP
+  BANK_MUTATION
+  REPORT
+  /// PDF tanda terima serah terima, dibuat server (FR-HO-010)
+  RECEIPT
+
+  @@map("media_purpose")
+}
+
+enum MediaStatus {
+  PENDING_UPLOAD
+  READY
+  FAILED
+  /// File dihapus dari penyimpanan oleh pembersih media yatim (SRS §12); baris tetap disimpan.
+  DELETED
+
+  @@map("media_status")
+}
+
+/// Foto bukti. Diunggah langsung ke R2/MinIO lewat presigned PUT (SRS §12). id bisa dari klien (offline).
+model Media {
+  id             String       @id @db.Uuid
+  r2Key          String       @map("r2_key")
+  thumbKey       String?      @map("thumb_key")
+  mime           String       @db.VarChar(100)
+  sizeBytes      Int          @map("size_bytes")
+  sha256         String       @db.Char(64)
+  width          Int?
+  height         Int?
+  /// BR-24: wajib CAMERA kecuali BANK_MUTATION
+  source         MediaSource
+  capturedAt     DateTime?    @map("captured_at") @db.Timestamptz
+  lat            Float?
+  lng            Float?
+  accuracyM      Float?       @map("accuracy_m") @db.Real
+  isMockLocation Boolean      @default(false) @map("is_mock_location")
+  deviceId       String?      @map("device_id") @db.Uuid
+  purpose        MediaPurpose
+  status         MediaStatus  @default(PENDING_UPLOAD)
+  uploadedBy     String       @map("uploaded_by") @db.Uuid
+  createdAt      DateTime     @default(now()) @map("created_at") @db.Timestamptz
+
+  device    UserDevice? @relation(fields: [deviceId], references: [id])
+  uploader  User        @relation(fields: [uploadedBy], references: [id])
+  boxPhotos BoxPhoto[]
+
+  tripsBefore    Trip[]                  @relation("TripBeforePhoto")
+  tripsAfter     Trip[]                  @relation("TripAfterPhoto")
+  pickups        TripPickup[]            @relation("PickupPhoto")
+  cashEvents     CashCycleCustodyEvent[] @relation("CashEventPhoto")
+  batchesCounted Batch[]                 @relation("BatchCountingPhoto")
+  reportResults  ReportJob[]             @relation("ReportResult")
+  handoversGive  Handover[]              @relation("HandoverGivePhoto")
+  handoversRecv  Handover[]              @relation("HandoverReceivePhoto")
+  receipts       Handover[]              @relation("HandoverReceipt")
+  depositSlips   BankDeposit[]           @relation("DepositSlip")
+  depositMutasi  BankDeposit[]           @relation("DepositMutation")
+
+  @@index([uploadedBy, createdAt])
+  @@map("media")
+}
+
+enum BoxStatus {
+  ACTIVE
+  DAMAGED
+  LOST
+  WITHDRAWN
+  INACTIVE
+
+  @@map("box_status")
+}
+
+enum BoxDataStatus {
+  DRAFT
+  VERIFIED
+
+  @@map("box_data_status")
+}
+
+enum AddressSource {
+  GOOGLE
+  MANUAL
+
+  @@map("address_source")
+}
+
+enum BoxType {
+  SMALL
+  MEDIUM
+  LARGE
+  OTHER
+
+  @@map("box_type")
+}
+
+enum BoxPhotoKind {
+  POSITION
+  STOREFRONT
+  CLOSEUP
+  LANDMARK
+
+  @@map("box_photo_kind")
+}
+
+enum BoxChangeType {
+  CREATED
+  UPDATED
+  LOCATION_CHANGED
+  STATUS_CHANGED
+  PHOTO_ADDED
+  PHOTO_REPLACED
+  VERIFIED
+
+  @@map("box_change_type")
+}
+
+/// Kotak amal. BR-23: tidak ada hard delete; penghapusan = ubah status. `geog` diisi trigger (prisma/sql).
+model Box {
+  id                      String                                @id @db.Uuid
+  code                    String                                @unique @db.VarChar(30)
+  placeName               String                                @map("place_name") @db.VarChar(150)
+  areaId                  String                                @map("area_id") @db.Uuid
+  lat                     Float
+  lng                     Float
+  geog                    Unsupported("geography(Point,4326)")?
+  gpsAccuracyM            Float?                                @map("gps_accuracy_m") @db.Real
+  address                 String?
+  addressSource           AddressSource                         @default(MANUAL) @map("address_source")
+  googlePlaceId           String?                               @map("google_place_id") @db.VarChar(255)
+  village                 String?                               @db.VarChar(100)
+  district                String?                               @db.VarChar(100)
+  city                    String?                               @db.VarChar(100)
+  landmark                String?
+  picName                 String?                               @map("pic_name") @db.VarChar(120)
+  picPhone                String?                               @map("pic_phone") @db.VarChar(20)
+  boxType                 BoxType?                              @map("box_type")
+  installedAt             DateTime?                             @map("installed_at") @db.Date
+  targetIntervalDays      Int?                                  @map("target_interval_days")
+  status                  BoxStatus                             @default(ACTIVE)
+  dataStatus              BoxDataStatus                         @default(DRAFT) @map("data_status")
+  verifiedBy              String?                               @map("verified_by") @db.Uuid
+  verifiedAt              DateTime?                             @map("verified_at") @db.Timestamptz
+  /// BR-25
+  duplicateOverrideReason String?                               @map("duplicate_override_reason")
+  lastPickedAt            DateTime?                             @map("last_picked_at") @db.Timestamptz
+  notes                   String?
+  createdBy               String                                @map("created_by") @db.Uuid
+  clientCreatedAt         DateTime?                             @map("client_created_at") @db.Timestamptz
+  serverReceivedAt        DateTime?                             @map("server_received_at") @db.Timestamptz
+  createdAt               DateTime                              @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt               DateTime                              @default(now()) @updatedAt @map("updated_at") @db.Timestamptz
+
+  area      Area         @relation(fields: [areaId], references: [id])
+  creator   User         @relation("BoxCreatedBy", fields: [createdBy], references: [id])
+  verifier  User?        @relation("BoxVerifiedBy", fields: [verifiedBy], references: [id])
+  photos    BoxPhoto[]
+  histories BoxHistory[]
+  pickups   TripPickup[]
+
+  @@index([areaId, status])
+  @@index([updatedAt])
+  @@index([geog], map: "boxes_geog_gix", type: Gist)
+  @@map("boxes")
+}
+
+/// Foto aktif: tepat satu POSITION dan satu STOREFRONT (indeks unik parsial di prisma/sql). Diganti = is_active false.
+model BoxPhoto {
+  id        String       @id @default(uuid(7)) @db.Uuid
+  boxId     String       @map("box_id") @db.Uuid
+  kind      BoxPhotoKind
+  mediaId   String       @map("media_id") @db.Uuid
+  isActive  Boolean      @default(true) @map("is_active")
+  createdBy String       @map("created_by") @db.Uuid
+  createdAt DateTime     @default(now()) @map("created_at") @db.Timestamptz
+
+  box     Box   @relation(fields: [boxId], references: [id])
+  media   Media @relation(fields: [mediaId], references: [id])
+  creator User  @relation(fields: [createdBy], references: [id])
+
+  @@index([boxId])
+  @@map("box_photos")
+}
+
+/// Riwayat perubahan kotak (FR-BOX-007), append-only.
+model BoxHistory {
+  id         String        @id @default(uuid(7)) @db.Uuid
+  boxId      String        @map("box_id") @db.Uuid
+  changeType BoxChangeType @map("change_type")
+  before     Json?
+  after      Json?
+  note       String?
+  actorId    String        @map("actor_id") @db.Uuid
+  createdAt  DateTime      @default(now()) @map("created_at") @db.Timestamptz
+
+  box   Box  @relation(fields: [boxId], references: [id])
+  actor User @relation(fields: [actorId], references: [id])
+
+  @@index([boxId, createdAt])
+  @@map("box_histories")
+}
+
+// ---------------------------------------------------------------------
+// Fase 2a: tim, perjalanan, kas lapangan, batch, peringatan, notifikasi
+// ---------------------------------------------------------------------
+
+enum TripStatus {
+  IN_PROGRESS
+  AWAITING_CONFIRM
+  IN_CASH
+  COUNTED
+  CANCELLED
+
+  @@map("trip_status")
+}
+
+enum BeforePhotoSkipReason {
+  CASH_EMPTY
+
+  @@map("before_photo_skip_reason")
+}
+
+enum TripConfirmation {
+  PENDING
+  CONFIRMED
+  DISPUTED
+  NO_RESPONSE
+
+  @@map("trip_confirmation")
+}
+
+enum PickupCondition {
+  NORMAL
+  EMPTY
+  DAMAGED
+  LOST
+  PLACE_CLOSED
+  RELOCATED
+
+  @@map("pickup_condition")
+}
+
+enum CashCycleStatus {
+  OPEN
+  COUNTED
+  MERGED
+
+  @@map("cash_cycle_status")
+}
+
+enum CashCycleEvent {
+  OPENED
+  TRANSFER_REQUESTED
+  TRANSFERRED
+  TRANSFER_REJECTED
+  MERGED
+  COUNTED
+
+  @@map("cash_cycle_event")
+}
+
+enum BatchStatus {
+  HELD
+  IN_HANDOVER
+  DEPOSITED
+  VERIFIED
+
+  @@map("batch_status")
+}
+
+enum BatchEvent {
+  CREATED
+  HANDOVER_ACCEPTED
+  BANK_DEPOSITED
+  BANK_VERIFIED
+  BANK_REVISION
+
+  @@map("batch_event")
+}
+
+enum AlertSeverity {
+  LOW
+  MEDIUM
+  HIGH
+
+  @@map("alert_severity")
+}
+
+enum AlertStatus {
+  OPEN
+  ACKNOWLEDGED
+  RESOLVED
+
+  @@map("alert_status")
+}
+
+model Team {
+  id                  String    @id @default(uuid(7)) @db.Uuid
+  name                String    @db.VarChar(100)
+  defaultCashKeeperId String?   @map("default_cash_keeper_id") @db.Uuid
+  isActive            Boolean   @default(true) @map("is_active")
+  createdAt           DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt           DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz
+  deletedAt           DateTime? @map("deleted_at") @db.Timestamptz
+
+  defaultCashKeeper User?        @relation("TeamCashKeeper", fields: [defaultCashKeeperId], references: [id])
+  members           TeamMember[]
+  trips             Trip[]
+
+  @@map("teams")
+}
+
+model TeamMember {
+  id                  String    @id @default(uuid(7)) @db.Uuid
+  teamId              String    @map("team_id") @db.Uuid
+  userId              String    @map("user_id") @db.Uuid
+  isDefaultTripHolder Boolean   @default(false) @map("is_default_trip_holder")
+  createdAt           DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  /// Anggota keluar dari tim (tidak ada hard delete, C-10)
+  deletedAt           DateTime? @map("deleted_at") @db.Timestamptz
+
+  team Team @relation(fields: [teamId], references: [id])
+  user User @relation(fields: [userId], references: [id])
+
+  @@unique([teamId, userId])
+  @@map("team_members")
+}
+
+/// id dari klien (offline). BR-08: satu IN_PROGRESS per pemegang (indeks unik parsial di migrasi).
+model Trip {
+  id                       String                 @id @db.Uuid
+  code                     String                 @unique @db.VarChar(20)
+  teamId                   String?                @map("team_id") @db.Uuid
+  /// Pemegang dana perjalanan (BR-08)
+  tripHolderId             String                 @map("trip_holder_id") @db.Uuid
+  /// Penyimpan kas (BR-04)
+  cashKeeperId             String                 @map("cash_keeper_id") @db.Uuid
+  cashCycleId              String?                @map("cash_cycle_id") @db.Uuid
+  /// FR-CASH-003
+  cashKeeperConfirmedAt    DateTime?              @map("cash_keeper_confirmed_at") @db.Timestamptz
+  status                   TripStatus             @default(IN_PROGRESS)
+  startedAt                DateTime               @map("started_at") @db.Timestamptz
+  startLat                 Float?                 @map("start_lat")
+  startLng                 Float?                 @map("start_lng")
+  endedAt                  DateTime?              @map("ended_at") @db.Timestamptz
+  endLat                   Float?                 @map("end_lat")
+  endLng                   Float?                 @map("end_lng")
+  /// BR-05
+  beforePhotoMediaId       String?                @map("before_photo_media_id") @db.Uuid
+  beforePhotoSkippedReason BeforePhotoSkipReason? @map("before_photo_skipped_reason")
+  /// SRS §11.1: foto sebelum seharusnya wajib tapi tidak ada (dibuat offline)
+  beforePhotoMissingFlag   Boolean                @default(false) @map("before_photo_missing_flag")
+  /// BR-06
+  afterPhotoMediaId        String?                @map("after_photo_media_id") @db.Uuid
+  pickupCount              Int                    @default(0) @map("pickup_count")
+  cancelledReason          String?                @map("cancelled_reason")
+  clientCreatedAt          DateTime?              @map("client_created_at") @db.Timestamptz
+  serverReceivedAt         DateTime?              @map("server_received_at") @db.Timestamptz
+  createdAt                DateTime               @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt                DateTime               @default(now()) @updatedAt @map("updated_at") @db.Timestamptz
+
+  team        Team?        @relation(fields: [teamId], references: [id])
+  tripHolder  User         @relation("TripHolder", fields: [tripHolderId], references: [id])
+  cashKeeper  User         @relation("TripCashKeeper", fields: [cashKeeperId], references: [id])
+  cashCycle   CashCycle?   @relation(fields: [cashCycleId], references: [id])
+  beforePhoto Media?       @relation("TripBeforePhoto", fields: [beforePhotoMediaId], references: [id])
+  afterPhoto  Media?       @relation("TripAfterPhoto", fields: [afterPhotoMediaId], references: [id])
+  members     TripMember[]
+  pickups     TripPickup[]
+  batchTrip   BatchTrip?
+
+  @@index([tripHolderId, status])
+  @@index([cashCycleId])
+  @@index([updatedAt])
+  @@map("trips")
+}
+
+model TripMember {
+  id               String           @id @default(uuid(7)) @db.Uuid
+  tripId           String           @map("trip_id") @db.Uuid
+  userId           String           @map("user_id") @db.Uuid
+  confirmation     TripConfirmation @default(PENDING)
+  confirmationNote String?          @map("confirmation_note")
+  confirmedAt      DateTime?        @map("confirmed_at") @db.Timestamptz
+
+  trip Trip @relation(fields: [tripId], references: [id])
+  user User @relation(fields: [userId], references: [id])
+
+  @@unique([tripId, userId])
+  @@map("trip_members")
+}
+
+/// id dari klien. BR-07: unik (trip_id, box_id) WHERE deleted_at IS NULL (indeks parsial di migrasi).
+model TripPickup {
+  id                String          @id @db.Uuid
+  tripId            String          @map("trip_id") @db.Uuid
+  boxId             String          @map("box_id") @db.Uuid
+  pickedAt          DateTime        @map("picked_at") @db.Timestamptz
+  lat               Float?
+  lng               Float?
+  accuracyM         Float?          @map("accuracy_m") @db.Real
+  distanceM         Float?          @map("distance_m") @db.Real
+  /// BR-26
+  isDistanceFlagged Boolean         @default(false) @map("is_distance_flagged")
+  isMockLocation    Boolean         @default(false) @map("is_mock_location")
+  condition         PickupCondition @default(NORMAL)
+  photoMediaId      String?         @map("photo_media_id") @db.Uuid
+  note              String?
+  deletedAt         DateTime?       @map("deleted_at") @db.Timestamptz
+  deletedReason     String?         @map("deleted_reason")
+  createdAt         DateTime        @default(now()) @map("created_at") @db.Timestamptz
+
+  trip  Trip   @relation(fields: [tripId], references: [id])
+  box   Box    @relation(fields: [boxId], references: [id])
+  photo Media? @relation("PickupPhoto", fields: [photoMediaId], references: [id])
+
+  @@index([boxId, pickedAt])
+  @@index([tripId])
+  @@map("trip_pickups")
+}
+
+/// BR-03: maks satu OPEN per pemegang (indeks unik parsial di migrasi).
+model CashCycle {
+  id           String          @id @default(uuid(7)) @db.Uuid
+  holderId     String          @map("holder_id") @db.Uuid
+  status       CashCycleStatus @default(OPEN)
+  openedAt     DateTime        @map("opened_at") @db.Timestamptz
+  firstTripAt  DateTime?       @map("first_trip_at") @db.Timestamptz
+  countedAt    DateTime?       @map("counted_at") @db.Timestamptz
+  mergedIntoId String?         @map("merged_into_id") @db.Uuid
+  batchId      String?         @map("batch_id") @db.Uuid
+  createdAt    DateTime        @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt    DateTime        @default(now()) @updatedAt @map("updated_at") @db.Timestamptz
+
+  holder     User                    @relation("CashCycleHolder", fields: [holderId], references: [id])
+  mergedInto CashCycle?              @relation("CashCycleMerge", fields: [mergedIntoId], references: [id])
+  mergedFrom CashCycle[]             @relation("CashCycleMerge")
+  trips      Trip[]
+  events     CashCycleCustodyEvent[]
+  batch      Batch?
+
+  @@index([holderId, status])
+  @@map("cash_cycles")
+}
+
+/// Append-only (FR-CASH-004).
+model CashCycleCustodyEvent {
+  id           String         @id @default(uuid(7)) @db.Uuid
+  cashCycleId  String         @map("cash_cycle_id") @db.Uuid
+  event        CashCycleEvent
+  fromUserId   String?        @map("from_user_id") @db.Uuid
+  toUserId     String?        @map("to_user_id") @db.Uuid
+  photoMediaId String?        @map("photo_media_id") @db.Uuid
+  lat          Float?
+  lng          Float?
+  note         String?
+  createdAt    DateTime       @default(now()) @map("created_at") @db.Timestamptz
+
+  cashCycle CashCycle @relation(fields: [cashCycleId], references: [id])
+  fromUser  User?     @relation("CashEventFrom", fields: [fromUserId], references: [id])
+  toUser    User?     @relation("CashEventTo", fields: [toUserId], references: [id])
+  photo     Media?    @relation("CashEventPhoto", fields: [photoMediaId], references: [id])
+
+  @@index([cashCycleId, createdAt])
+  @@map("cash_cycle_custody_events")
+}
+
+/// Hasil penghitungan. counted_amount tidak pernah berubah (BR-16); BR-01 tepat satu pemegang.
+model Batch {
+  id                   String      @id @default(uuid(7)) @db.Uuid
+  code                 String      @unique @db.VarChar(20)
+  cashCycleId          String      @unique @map("cash_cycle_id") @db.Uuid
+  countedAmount        BigInt      @map("counted_amount")
+  currentAmount        BigInt      @map("current_amount")
+  denominations        Json?
+  boxCount             Int         @map("box_count")
+  avgPerBox            BigInt?     @map("avg_per_box")
+  countingPhotoMediaId String      @map("counting_photo_media_id") @db.Uuid
+  countedBy            String      @map("counted_by") @db.Uuid
+  witnessId            String?     @map("witness_id") @db.Uuid
+  witnessVerifiedAt    DateTime?   @map("witness_verified_at") @db.Timestamptz
+  countedAt            DateTime    @map("counted_at") @db.Timestamptz
+  holderId             String      @map("holder_id") @db.Uuid
+  holderSince          DateTime    @map("holder_since") @db.Timestamptz
+  status               BatchStatus @default(HELD)
+  hasDiscrepancy       Boolean     @default(false) @map("has_discrepancy")
+  note                 String?
+  createdAt            DateTime    @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt            DateTime    @default(now()) @updatedAt @map("updated_at") @db.Timestamptz
+
+  cashCycle     CashCycle           @relation(fields: [cashCycleId], references: [id])
+  countingPhoto Media               @relation("BatchCountingPhoto", fields: [countingPhotoMediaId], references: [id])
+  counter       User                @relation("BatchCountedBy", fields: [countedBy], references: [id])
+  witness       User?               @relation("BatchWitness", fields: [witnessId], references: [id])
+  holder        User                @relation("BatchHolder", fields: [holderId], references: [id])
+  trips         BatchTrip[]
+  events        BatchCustodyEvent[]
+  handoverItems HandoverItem[]
+  depositItems  BankDepositItem[]
+
+  @@index([holderId, status])
+  @@index([countedAt])
+  @@map("batches")
+}
+
+model BatchTrip {
+  id      String @unique @default(uuid(7)) @db.Uuid
+  batchId String @map("batch_id") @db.Uuid
+  tripId  String @unique @map("trip_id") @db.Uuid
+
+  batch Batch @relation(fields: [batchId], references: [id])
+  trip  Trip  @relation(fields: [tripId], references: [id])
+
+  @@id([batchId, tripId])
+  @@map("batch_trips")
+}
+
+/// Append-only (BR-02).
+model BatchCustodyEvent {
+  id            String     @id @default(uuid(7)) @db.Uuid
+  batchId       String     @map("batch_id") @db.Uuid
+  event         BatchEvent
+  fromUserId    String?    @map("from_user_id") @db.Uuid
+  toUserId      String?    @map("to_user_id") @db.Uuid
+  amountBefore  BigInt?    @map("amount_before")
+  amountAfter   BigInt?    @map("amount_after")
+  handoverId    String?    @map("handover_id") @db.Uuid
+  bankDepositId String?    @map("bank_deposit_id") @db.Uuid
+  createdAt     DateTime   @default(now()) @map("created_at") @db.Timestamptz
+
+  batch       Batch        @relation(fields: [batchId], references: [id])
+  fromUser    User?        @relation("BatchEventFrom", fields: [fromUserId], references: [id])
+  toUser      User?        @relation("BatchEventTo", fields: [toUserId], references: [id])
+  handover    Handover?    @relation(fields: [handoverId], references: [id])
+  bankDeposit BankDeposit? @relation(fields: [bankDepositId], references: [id])
+
+  @@index([batchId, createdAt])
+  @@map("batch_custody_events")
+}
+
+enum HandoverStatus {
+  PENDING
+  ACCEPTED
+  ACCEPTED_WITH_DISCREPANCY
+  REJECTED
+  CANCELLED
+  EXPIRED
+
+  @@map("handover_status")
+}
+
+enum BankDepositStatus {
+  PENDING_VERIFICATION
+  VERIFIED
+  NEEDS_REVISION
+
+  @@map("bank_deposit_status")
+}
+
+model BankAccount {
+  id            String   @id @default(uuid(7)) @db.Uuid
+  bankName      String   @map("bank_name") @db.VarChar(50)
+  accountNumber String   @map("account_number") @db.VarChar(30)
+  accountHolder String   @map("account_holder") @db.VarChar(120)
+  isActive      Boolean  @default(true) @map("is_active")
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt     DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz
+
+  deposits BankDeposit[]
+
+  @@map("bank_accounts")
+}
+
+/// Serah terima batch antar pemegang (SRS §5.4, FR-HO-001..011).
+model Handover {
+  id                     String         @id @default(uuid(7)) @db.Uuid
+  code                   String         @unique @db.VarChar(20)
+  giverId                String         @map("giver_id") @db.Uuid
+  receiverId             String         @map("receiver_id") @db.Uuid
+  status                 HandoverStatus @default(PENDING)
+  totalAmount            BigInt         @map("total_amount")
+  receivedTotalAmount    BigInt?        @map("received_total_amount")
+  givePhotoMediaId       String         @map("give_photo_media_id") @db.Uuid
+  giveLat                Float?         @map("give_lat")
+  giveLng                Float?         @map("give_lng")
+  giveAccuracyM          Float?         @map("give_accuracy_m") @db.Real
+  giveIsMock             Boolean        @default(false) @map("give_is_mock")
+  givenAt                DateTime       @map("given_at") @db.Timestamptz
+  giverTotpVerifiedAt    DateTime       @map("giver_totp_verified_at") @db.Timestamptz
+  receivePhotoMediaId    String?        @map("receive_photo_media_id") @db.Uuid
+  receiveLat             Float?         @map("receive_lat")
+  receiveLng             Float?         @map("receive_lng")
+  receiveAccuracyM       Float?         @map("receive_accuracy_m") @db.Real
+  receiveIsMock          Boolean?       @map("receive_is_mock")
+  respondedAt            DateTime?      @map("responded_at") @db.Timestamptz
+  receiverTotpVerifiedAt DateTime?      @map("receiver_totp_verified_at") @db.Timestamptz
+  giverReceiverDistanceM Float?         @map("giver_receiver_distance_m") @db.Real
+  isDistanceFlagged      Boolean        @default(false) @map("is_distance_flagged")
+  reason                 String?
+  expiresAt              DateTime       @map("expires_at") @db.Timestamptz
+  receiptMediaId         String?        @map("receipt_media_id") @db.Uuid
+  receiptSha256          String?        @map("receipt_sha256") @db.Char(64)
+  createdAt              DateTime       @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt              DateTime       @default(now()) @updatedAt @map("updated_at") @db.Timestamptz
+
+  giver        User                @relation("HandoverGiver", fields: [giverId], references: [id])
+  receiver     User                @relation("HandoverReceiver", fields: [receiverId], references: [id])
+  givePhoto    Media               @relation("HandoverGivePhoto", fields: [givePhotoMediaId], references: [id])
+  receivePhoto Media?              @relation("HandoverReceivePhoto", fields: [receivePhotoMediaId], references: [id])
+  receipt      Media?              @relation("HandoverReceipt", fields: [receiptMediaId], references: [id])
+  items        HandoverItem[]
+  events       BatchCustodyEvent[]
+
+  @@index([receiverId, status])
+  @@index([giverId, status])
+  @@index([status, expiresAt])
+  @@map("handovers")
+}
+
+/// BR-13: satu batch hanya di satu serah terima PENDING (indeks unik parsial di migrasi).
+model HandoverItem {
+  id             String  @id @default(uuid(7)) @db.Uuid
+  handoverId     String  @map("handover_id") @db.Uuid
+  batchId        String  @map("batch_id") @db.Uuid
+  amountGiven    BigInt  @map("amount_given")
+  amountReceived BigInt? @map("amount_received")
+  /// Salinan status PENDING induk untuk indeks unik parsial BR-13 (diisi service)
+  isPending      Boolean @default(true) @map("is_pending")
+
+  handover Handover @relation(fields: [handoverId], references: [id])
+  batch    Batch    @relation(fields: [batchId], references: [id])
+
+  @@unique([handoverId, batchId])
+  @@index([batchId])
+  @@map("handover_items")
+}
+
+/// Setoran bank (SRS §5.5, FR-BNK-001..003).
+model BankDeposit {
+  id                     String            @id @default(uuid(7)) @db.Uuid
+  code                   String            @unique @db.VarChar(20)
+  bankAccountId          String            @map("bank_account_id") @db.Uuid
+  createdBy              String            @map("created_by") @db.Uuid
+  depositedAt            DateTime          @map("deposited_at") @db.Date
+  amount                 BigInt
+  batchesTotal           BigInt            @map("batches_total")
+  differenceReason       String?           @map("difference_reason")
+  slipMediaId            String            @map("slip_media_id") @db.Uuid
+  mutationMediaId        String            @map("mutation_media_id") @db.Uuid
+  creatorTotpVerifiedAt  DateTime          @map("creator_totp_verified_at") @db.Timestamptz
+  status                 BankDepositStatus @default(PENDING_VERIFICATION)
+  verifiedBy             String?           @map("verified_by") @db.Uuid
+  verifiedAt             DateTime?         @map("verified_at") @db.Timestamptz
+  verifierTotpVerifiedAt DateTime?         @map("verifier_totp_verified_at") @db.Timestamptz
+  revisionReason         String?           @map("revision_reason")
+  note                   String?
+  createdAt              DateTime          @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt              DateTime          @default(now()) @updatedAt @map("updated_at") @db.Timestamptz
+
+  bankAccount BankAccount         @relation(fields: [bankAccountId], references: [id])
+  creator     User                @relation("DepositCreatedBy", fields: [createdBy], references: [id])
+  verifier    User?               @relation("DepositVerifiedBy", fields: [verifiedBy], references: [id])
+  slip        Media               @relation("DepositSlip", fields: [slipMediaId], references: [id])
+  mutation    Media               @relation("DepositMutation", fields: [mutationMediaId], references: [id])
+  items       BankDepositItem[]
+  events      BatchCustodyEvent[]
+
+  @@index([status, depositedAt])
+  @@index([createdBy])
+  @@map("bank_deposits")
+}
+
+model BankDepositItem {
+  id            String @id @default(uuid(7)) @db.Uuid
+  bankDepositId String @map("bank_deposit_id") @db.Uuid
+  batchId       String @map("batch_id") @db.Uuid
+  amount        BigInt
+
+  bankDeposit BankDeposit @relation(fields: [bankDepositId], references: [id])
+  batch       Batch       @relation(fields: [batchId], references: [id])
+
+  @@unique([bankDepositId, batchId])
+  @@index([batchId])
+  @@map("bank_deposit_items")
+}
+
+/// FR-ALR-003: unik (rule_code, entity_type, entity_id) WHERE status = OPEN (indeks parsial di migrasi).
+model Alert {
+  id               String        @id @default(uuid(7)) @db.Uuid
+  ruleCode         String        @map("rule_code") @db.VarChar(10)
+  severity         AlertSeverity
+  entityType       String        @map("entity_type") @db.VarChar(40)
+  entityId         String        @map("entity_id") @db.Uuid
+  subjectUserId    String?       @map("subject_user_id") @db.Uuid
+  message          String
+  data             Json?
+  status           AlertStatus   @default(OPEN)
+  acknowledgedBy   String?       @map("acknowledged_by") @db.Uuid
+  acknowledgedNote String?       @map("acknowledged_note")
+  resolvedAt       DateTime?     @map("resolved_at") @db.Timestamptz
+  createdAt        DateTime      @default(now()) @map("created_at") @db.Timestamptz
+
+  subjectUser  User? @relation("AlertSubject", fields: [subjectUserId], references: [id])
+  acknowledger User? @relation("AlertAcknowledger", fields: [acknowledgedBy], references: [id])
+
+  @@index([status, severity])
+  @@index([ruleCode, entityType, entityId])
+  @@map("alerts")
+}
+
+model Notification {
+  id           String    @id @default(uuid(7)) @db.Uuid
+  userId       String    @map("user_id") @db.Uuid
+  type         String    @db.VarChar(40)
+  title        String    @db.VarChar(150)
+  body         String?
+  deepLink     String?   @map("deep_link")
+  data         Json?
+  readAt       DateTime? @map("read_at") @db.Timestamptz
+  sentAt       DateTime? @map("sent_at") @db.Timestamptz
+  fcmMessageId String?   @map("fcm_message_id") @db.VarChar(200)
+  createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz
+
+  user User @relation(fields: [userId], references: [id])
+
+  @@index([userId, readAt])
+  @@index([userId, createdAt])
+  @@map("notifications")
+}
+
+enum ReportType {
+  R01
+  R02
+  R03
+  R04
+  R05
+  R06
+  R07
+
+  @@map("report_type")
+}
+
+enum ReportFormat {
+  PDF
+  XLSX
+
+  @@map("report_format")
+}
+
+enum ReportJobStatus {
+  QUEUED
+  PROCESSING
+  DONE
+  FAILED
+
+  @@map("report_job_status")
+}
+
+/// Antrean laporan (FR-RPT-002). Tautan unduh dibuat saat diminta (15 menit), tidak disimpan.
+model ReportJob {
+  id            String          @id @default(uuid(7)) @db.Uuid
+  type          ReportType
+  format        ReportFormat
+  /// Periode, batch, dll. R01: { month: "YYYY-MM" } · R02: { batchId }
+  params        Json
+  status        ReportJobStatus @default(QUEUED)
+  requestedBy   String          @map("requested_by") @db.Uuid
+  actingMode    ActingMode?     @map("acting_mode")
+  resultMediaId String?         @map("result_media_id") @db.Uuid
+  errorMessage  String?         @map("error_message")
+  startedAt     DateTime?       @map("started_at") @db.Timestamptz
+  finishedAt    DateTime?       @map("finished_at") @db.Timestamptz
+  createdAt     DateTime        @default(now()) @map("created_at") @db.Timestamptz
+
+  requester User   @relation(fields: [requestedBy], references: [id])
+  result    Media? @relation("ReportResult", fields: [resultMediaId], references: [id], onDelete: Restrict)
+
+  @@index([requestedBy, createdAt])
+  @@index([status])
+  @@map("report_jobs")
+}

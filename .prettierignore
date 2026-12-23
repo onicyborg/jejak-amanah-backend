@@ -1,0 +1,4 @@
+src/generated
+dist
+pnpm-lock.yaml
+openapi.json
