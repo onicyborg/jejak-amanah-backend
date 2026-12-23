@@ -487,10 +487,14 @@ export class BoxesService {
    * pengambilan di perjalanan aktif penarik, lalu penempatan ditutup dan kotak kembali ke gudang.
    */
   async withdraw(actor: Actor, id: string, dto: WithdrawBoxDto) {
+    if (await this.withdrawnByMe(this.prisma, actor, id)) return this.get(id); // kiriman ulang dari HP
     const pickupId = await this.pickupForRemoval(actor, id, dto);
     return this.prisma.$transaction(async (tx) => {
       const before = await this.lock(tx, id);
-      if (before.status !== 'ACTIVE') throw new AppError('BOX_NOT_PLACED');
+      if (before.status !== 'ACTIVE') {
+        if (await this.withdrawnByMe(tx, actor, id)) return toBoxDto(before);
+        throw new AppError('BOX_NOT_PLACED');
+      }
       await this.removeIn(tx, actor, before, dto.reason, pickupId);
       return toBoxDto(await tx.box.findUniqueOrThrow({ where: { id }, include }));
     });
@@ -728,6 +732,27 @@ export class BoxesService {
    * Isi kotak yang ditarik masuk ke perjalanan aktif penarik: pakai pengambilan yang sudah ada di perjalanan
    * itu, atau catat pengambilan baru dari `dto.pickup`.
    */
+  /**
+   * Kiriman ulang "tarik" (mis. jawaban server tidak sampai ke HP): kotak sudah di gudang dan
+   * penempatan terakhirnya ditutup oleh orang yang sama di perjalanan yang masih berjalan.
+   */
+  private async withdrawnByMe(db: Tx | PrismaService, actor: Actor, boxId: string) {
+    const box = await db.box.findUnique({ where: { id: boxId }, select: { status: true } });
+    if (!box || box.status === 'ACTIVE') return false;
+    const last = await db.boxPlacement.findFirst({
+      where: { boxId, removedAt: { not: null } },
+      orderBy: { removedAt: 'desc' },
+      select: {
+        removedBy: true,
+        removedPickup: { select: { trip: { select: { tripHolderId: true, status: true } } } },
+      },
+    });
+    const trip = last?.removedPickup?.trip;
+    return (
+      last?.removedBy === actor.userId && trip?.tripHolderId === actor.userId && trip.status === 'IN_PROGRESS'
+    );
+  }
+
   private async pickupForRemoval(actor: Actor, boxId: string, dto: Pick<WithdrawBoxDto, 'pickup'>) {
     const trip = await this.prisma.trip.findFirst({
       where: { tripHolderId: actor.userId, status: 'IN_PROGRESS' },

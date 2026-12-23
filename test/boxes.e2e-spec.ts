@@ -434,14 +434,22 @@ describe('Kotak amal + sinkron (e2e)', () => {
       .set(tl.auth)
       .send(await boxBody(north(body, 3)))
       .expect(201);
+    // Kiriman ulang dari HP (jawaban pertama tidak sampai): aman, tidak menarik/mencatat dua kali.
     const again = await http()
       .post(`/api/v1/boxes/${body.id}/withdraw`)
       .set(tl.auth)
       .send({ reason: 'lagi' })
-      .expect(409);
-    expect(again.body.error.code).toBe('BOX_NOT_PLACED');
+      .expect(200);
+    expect(again.body.data).toMatchObject({ status: 'STORED', placement: null });
     const hist = await http().get(`/api/v1/boxes/${body.id}/history`).set(tl.auth).expect(200);
     expect(hist.body.data[0]).toMatchObject({ changeType: 'REMOVED', note: 'Tempat tutup permanen' });
+    expect(hist.body.data.filter((h: { changeType: string }) => h.changeType === 'REMOVED')).toHaveLength(1);
+    // Petugas lain (bukan penarik) tetap ditolak.
+    const other = await http()
+      .post(`/api/v1/boxes/${body.id}/withdraw`)
+      .set((await loginAs(app, 'FIELD_TEAM', 'ANDROID')).auth)
+      .send({ reason: 'lagi' });
+    expect(other.status).toBe(409);
     await endTrips();
   });
 
@@ -533,7 +541,9 @@ describe('Kotak amal + sinkron (e2e)', () => {
           .send({ reason: 'Bersamaan', pickup: pickupBody() }),
       ),
     );
-    expect(res.map((r) => r.status).sort()).toEqual([200, 409]);
+    // Kiriman ganda dari petugas yang sama: satu menarik, yang lain ditolak atau dianggap kiriman ulang.
+    expect(res.some((r) => r.status === 200)).toBe(true);
+    expect(res.every((r) => r.status === 200 || r.status === 409)).toBe(true);
     expect(await prisma.tripPickup.count({ where: { boxId: body.id, deletedAt: null } })).toBe(1);
     expect(await prisma.boxPlacement.count({ where: { boxId: body.id, removedAt: { not: null } } })).toBe(1);
     await endTrips();
