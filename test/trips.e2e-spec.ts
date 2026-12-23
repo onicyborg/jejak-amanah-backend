@@ -38,14 +38,19 @@ describe('Perjalanan, kas lapangan & penghitungan (e2e)', () => {
   async function makeBox(at = spot()) {
     const code = `JA-T-${letters(6)}`;
     const creator = (await prisma.user.findFirst({ select: { id: true } }))!.id;
-    return prisma.box.create({ data: { id: uuidv7(), code, placeName: `Kotak ${code}`, areaId, ...at, createdBy: creator } });
+    return prisma.box.create({
+      data: { id: uuidv7(), code, placeName: `Kotak ${code}`, areaId, ...at, createdBy: creator },
+    });
   }
 
   async function enableTotp(s: Session) {
     const secret = generateSecret();
     await prisma.user.update({
       where: { id: s.user.id },
-      data: { totpSecretEnc: new Uint8Array(encryptSecret(secret, loadTotpKeys(process.env))), totpEnabledAt: new Date() },
+      data: {
+        totpSecretEnc: new Uint8Array(encryptSecret(secret, loadTotpKeys(process.env))),
+        totpEnabledAt: new Date(),
+      },
     });
     secrets.set(s.user.id, secret);
   }
@@ -64,7 +69,13 @@ describe('Perjalanan, kas lapangan & penghitungan (e2e)', () => {
     return http()
       .post('/api/v1/trips')
       .set(s.auth)
-      .send({ id: uuidv7(), memberIds: [], cashKeeperId: s.user.id, startedAt: new Date().toISOString(), ...over });
+      .send({
+        id: uuidv7(),
+        memberIds: [],
+        cashKeeperId: s.user.id,
+        startedAt: new Date().toISOString(),
+        ...over,
+      });
   }
 
   function pickup(s: Session, tripId: string, boxId: string, over: Record<string, unknown> = {}) {
@@ -115,7 +126,10 @@ describe('Perjalanan, kas lapangan & penghitungan (e2e)', () => {
     await enableTotp(tl);
 
     // Kas kosong → foto sebelum dilewati (CASH_EMPTY).
-    const req1 = await http().get(`/api/v1/trips/start-requirements?cashKeeperId=${tl.user.id}`).set(tl.auth).expect(200);
+    const req1 = await http()
+      .get(`/api/v1/trips/start-requirements?cashKeeperId=${tl.user.id}`)
+      .set(tl.auth)
+      .expect(200);
     expect(req1.body.data.beforePhotoRequired).toBe(false);
     const t1 = await startTrip(tl).expect(200);
     expect(t1.body.data).toMatchObject({ status: 'IN_PROGRESS', beforePhotoSkippedReason: 'CASH_EMPTY' });
@@ -136,7 +150,10 @@ describe('Perjalanan, kas lapangan & penghitungan (e2e)', () => {
     expect(afterFinish.body.data.cashCycleId).toBeTruthy();
 
     // Skenario #1: kas berisi → foto sebelum wajib.
-    const req2 = await http().get(`/api/v1/trips/start-requirements?cashKeeperId=${tl.user.id}`).set(tl.auth).expect(200);
+    const req2 = await http()
+      .get(`/api/v1/trips/start-requirements?cashKeeperId=${tl.user.id}`)
+      .set(tl.auth)
+      .expect(200);
     expect(req2.body.data.beforePhotoRequired).toBe(true);
     const noPhoto = await startTrip(tl).expect(422);
     expect(noPhoto.body.error.code).toBe('TRIP_BEFORE_PHOTO_REQUIRED');
@@ -144,13 +161,24 @@ describe('Perjalanan, kas lapangan & penghitungan (e2e)', () => {
     const t2 = await fullTrip(tl, { beforePhotoMediaId: before });
 
     // Skenario #2: masih ada perjalanan berjalan → tidak bisa menghitung.
-    const t3 = await startTrip(tl, { beforePhotoMediaId: await uploadPhoto(app, tl.auth, { purpose: 'CASH_BEFORE' }) }).expect(200);
+    const t3 = await startTrip(tl, {
+      beforePhotoMediaId: await uploadPhoto(app, tl.auth, { purpose: 'CASH_BEFORE' }),
+    }).expect(200);
     const cash = await http().get('/api/v1/cash/me').set(tl.auth).expect(200);
     const cycleId = cash.body.data.cycle.id;
-    expect(cash.body.data.cycle).toMatchObject({ tripCount: 2, boxCount: 3, canCount: false, activeTripCount: 1 });
+    expect(cash.body.data.cycle).toMatchObject({
+      tripCount: 2,
+      boxCount: 3,
+      canCount: false,
+      activeTripCount: 1,
+    });
     const blocked = await count(tl, cycleId, 1_000_000, {}, 409);
     expect(blocked.body.error.code).toBe('CYCLE_HAS_ACTIVE_TRIP');
-    await http().post(`/api/v1/trips/${t3.body.data.id}/cancel`).set(tl.auth).send({ reason: 'Hujan' }).expect(200);
+    await http()
+      .post(`/api/v1/trips/${t3.body.data.id}/cancel`)
+      .set(tl.auth)
+      .send({ reason: 'Hujan' })
+      .expect(200);
 
     // FR-CNT-003
     const mismatch = await count(tl, cycleId, 1_000_000, { denominations: { '100000': 5 } }, 422);
@@ -158,12 +186,9 @@ describe('Perjalanan, kas lapangan & penghitungan (e2e)', () => {
 
     // Galeri: sesudah n ↔ sebelum n+1 (FR-CASH-002).
     const gallery = await http().get(`/api/v1/cash/cycles/${cycleId}/gallery`).set(tl.auth).expect(200);
-    expect(gallery.body.data.map((g: { kind: string; note: string | null }) => `${g.kind}:${g.note ?? ''}`)).toEqual([
-      'BEFORE:CASH_EMPTY',
-      'AFTER:',
-      'BEFORE:',
-      'AFTER:',
-    ]);
+    expect(
+      gallery.body.data.map((g: { kind: string; note: string | null }) => `${g.kind}:${g.note ?? ''}`),
+    ).toEqual(['BEFORE:CASH_EMPTY', 'AFTER:', 'BEFORE:', 'AFTER:']);
 
     const ok = await count(tl, cycleId, 1_250_000, { denominations: { '100000': 12, '50000': 1 } }, 200);
     const batch = ok.body.data.batch;
@@ -223,7 +248,12 @@ describe('Perjalanan, kas lapangan & penghitungan (e2e)', () => {
 
   it('BR-08 satu perjalanan aktif, kirim ulang aman, BR-07 kotak sekali per perjalanan, batal hanya tanpa pengambilan', async () => {
     const tl = await loginAs(app, 'FIELD_TEAM', 'ANDROID');
-    const body = { id: uuidv7(), memberIds: [], cashKeeperId: tl.user.id, startedAt: new Date().toISOString() };
+    const body = {
+      id: uuidv7(),
+      memberIds: [],
+      cashKeeperId: tl.user.id,
+      startedAt: new Date().toISOString(),
+    };
     const first = await http().post('/api/v1/trips').set(tl.auth).send(body).expect(200);
     const again = await http().post('/api/v1/trips').set(tl.auth).send(body).expect(200);
     expect(again.body.data.code).toBe(first.body.data.code);
@@ -248,7 +278,10 @@ describe('Perjalanan, kas lapangan & penghitungan (e2e)', () => {
     const noAfter = await http()
       .post(`/api/v1/trips/${body.id}/finish`)
       .set(tl.auth)
-      .send({ afterPhotoMediaId: await uploadPhoto(app, tl.auth, { purpose: 'CASH_BEFORE' }), endedAt: new Date().toISOString() })
+      .send({
+        afterPhotoMediaId: await uploadPhoto(app, tl.auth, { purpose: 'CASH_BEFORE' }),
+        endedAt: new Date().toISOString(),
+      })
       .expect(400);
     expect(noAfter.body.error.code).toBe('VALIDATION_ERROR'); // foto salah jenis
     await finish(tl, body.id, 200);
@@ -276,7 +309,9 @@ describe('Perjalanan, kas lapangan & penghitungan (e2e)', () => {
     const tl = await loginAs(app, 'FIELD_TEAM', 'ANDROID');
     const results = await Promise.all([startTrip(tl), startTrip(tl), startTrip(tl)]);
     expect(results.filter((r) => r.status === 200)).toHaveLength(1);
-    expect(results.filter((r) => r.status === 409).every((r) => r.body.error.code === 'TRIP_ALREADY_ACTIVE')).toBe(true);
+    expect(
+      results.filter((r) => r.status === 409).every((r) => r.body.error.code === 'TRIP_ALREADY_ACTIVE'),
+    ).toBe(true);
     expect(await prisma.trip.count({ where: { tripHolderId: tl.user.id, status: 'IN_PROGRESS' } })).toBe(1);
   });
 
@@ -285,7 +320,10 @@ describe('Perjalanan, kas lapangan & penghitungan (e2e)', () => {
     await enableTotp(tl);
     await fullTrip(tl);
     const cycleId = (await http().get('/api/v1/cash/me').set(tl.auth)).body.data.cycle.id;
-    const [a, b] = await Promise.all([count(tl, cycleId, 70_000, {}, null), count(tl, cycleId, 70_000, {}, null)]);
+    const [a, b] = await Promise.all([
+      count(tl, cycleId, 70_000, {}, null),
+      count(tl, cycleId, 70_000, {}, null),
+    ]);
     expect([a.status, b.status].filter((s) => s === 200)).toHaveLength(1);
     expect(await prisma.batch.count({ where: { cashCycleId: cycleId } })).toBe(1);
   });
@@ -302,7 +340,9 @@ describe('Perjalanan, kas lapangan & penghitungan (e2e)', () => {
     expect((await prisma.trip.findUnique({ where: { id: t.body.data.id } }))!.status).toBe('IN_PROGRESS');
     await http().put('/api/v1/auth/mode').set(sa.auth).send({ mode: 'FIELD_TEAM' }).expect(200);
     await finish(sa, t.body.data.id, 200);
-    const audit = await prisma.auditLog.findFirst({ where: { action: 'TRIP_FINISHED', entityId: t.body.data.id } });
+    const audit = await prisma.auditLog.findFirst({
+      where: { action: 'TRIP_FINISHED', entityId: t.body.data.id },
+    });
     expect(audit!.actingMode).toBe('FIELD_TEAM');
 
     const web = await loginAs(app, 'SUPER_ADMIN', 'WEB');
@@ -318,8 +358,16 @@ describe('Perjalanan, kas lapangan & penghitungan (e2e)', () => {
     const cycleA = (await http().get('/api/v1/cash/me').set(a.auth)).body.data.cycle.id;
     const cycleB = (await http().get('/api/v1/cash/me').set(b.auth)).body.data.cycle.id;
 
-    await http().post(`/api/v1/cash/cycles/${cycleA}/transfer`).set(a.auth).send({ toUserId: b.user.id }).expect(200);
-    const dupReq = await http().post(`/api/v1/cash/cycles/${cycleA}/transfer`).set(a.auth).send({ toUserId: b.user.id }).expect(409);
+    await http()
+      .post(`/api/v1/cash/cycles/${cycleA}/transfer`)
+      .set(a.auth)
+      .send({ toUserId: b.user.id })
+      .expect(200);
+    const dupReq = await http()
+      .post(`/api/v1/cash/cycles/${cycleA}/transfer`)
+      .set(a.auth)
+      .send({ toUserId: b.user.id })
+      .expect(409);
     expect(dupReq.body.error.code).toBe('CASH_TRANSFER_PENDING');
 
     const incoming = (await http().get('/api/v1/cash/me').set(b.auth)).body.data.incomingTransfers;
@@ -333,7 +381,10 @@ describe('Perjalanan, kas lapangan & penghitungan (e2e)', () => {
     const res = await http()
       .post(`/api/v1/cash/transfers/${incoming[0].eventId}/respond`)
       .set(b.auth)
-      .send({ decision: 'ACCEPT', photoMediaId: await uploadPhoto(app, b.auth, { purpose: 'CASH_TRANSFER' }) })
+      .send({
+        decision: 'ACCEPT',
+        photoMediaId: await uploadPhoto(app, b.auth, { purpose: 'CASH_TRANSFER' }),
+      })
       .expect(200);
     expect(res.body.data).toMatchObject({ id: cycleB, tripCount: 2 });
     expect((await prisma.cashCycle.findUnique({ where: { id: cycleA } }))!).toMatchObject({
@@ -354,7 +405,11 @@ describe('Perjalanan, kas lapangan & penghitungan (e2e)', () => {
     const deact = await http().post(`/api/v1/users/${tl.user.id}/deactivate`).set(sa.auth).expect(409);
     expect(deact.body.error.code).toBe('USER_HOLDS_FUNDS');
 
-    const noReason = await http().post(`/api/v1/users/${tl.user.id}/reset-totp`).set(sa.auth).send({}).expect(400);
+    const noReason = await http()
+      .post(`/api/v1/users/${tl.user.id}/reset-totp`)
+      .set(sa.auth)
+      .send({})
+      .expect(400);
     expect(noReason.body.error.code).toBe('VALIDATION_ERROR');
     const reset = await http()
       .post(`/api/v1/users/${tl.user.id}/reset-totp`)
@@ -384,6 +439,10 @@ describe('Perjalanan, kas lapangan & penghitungan (e2e)', () => {
     const res = await count(tl, cycleId, 40_000, { witnessId: witness.user.id }, 200);
     expect(res.body.data).toMatchObject({ status: 'AWAITING_WITNESS', batch: null });
     expect(await prisma.batch.count({ where: { cashCycleId: cycleId } })).toBe(0);
+    // Status penghitungan hanya untuk penghitung & saksi (tim lapangan lain tidak melihatnya).
+    const outsider = await loginAs(app, 'FIELD_TEAM', 'ANDROID');
+    await http().get(`/api/v1/countings/${res.body.data.id}`).set(outsider.auth).expect(404);
+    await http().get(`/api/v1/countings/${res.body.data.id}`).set(witness.auth).expect(200);
 
     const wrong = await http()
       .post(`/api/v1/countings/${res.body.data.id}/witness-confirm`)
@@ -399,6 +458,10 @@ describe('Perjalanan, kas lapangan & penghitungan (e2e)', () => {
     expect(ok.body.data.status).toBe('DONE');
     expect(ok.body.data.batch).toMatchObject({ countedAmount: 40_000, holder: { id: tl.user.id } });
     expect(ok.body.data.batch.witness.id).toBe(witness.user.id);
+    await http().get(`/api/v1/countings/${res.body.data.id}`).set(outsider.auth).expect(404);
+    expect(
+      (await http().get(`/api/v1/countings/${res.body.data.id}`).set(tl.auth).expect(200)).body.data.status,
+    ).toBe('DONE');
   });
 
   it('master tim: buat, ganti anggota & pemegang default (W15, F-TRP-01)', async () => {
@@ -426,8 +489,12 @@ describe('Perjalanan, kas lapangan & penghitungan (e2e)', () => {
       .set(sa.auth)
       .send({ members: [{ userId: b.user.id, isDefaultTripHolder: true }, { userId: c.user.id }] })
       .expect(200);
-    expect(updated.body.data.members.map((m: { id: string }) => m.id).sort()).toEqual([b.user.id, c.user.id].sort());
-    expect(updated.body.data.members.find((m: { isDefaultTripHolder: boolean }) => m.isDefaultTripHolder).id).toBe(b.user.id);
+    expect(updated.body.data.members.map((m: { id: string }) => m.id).sort()).toEqual(
+      [b.user.id, c.user.id].sort(),
+    );
+    expect(
+      updated.body.data.members.find((m: { isDefaultTripHolder: boolean }) => m.isDefaultTripHolder).id,
+    ).toBe(b.user.id);
     const mine = await http().get('/api/v1/teams?mine=true').set(c.auth).expect(200);
     expect(mine.body.data.map((t: { id: string }) => t.id)).toContain(created.body.data.id);
   });

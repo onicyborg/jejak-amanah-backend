@@ -12,3 +12,5 @@ process.env.BULL_PREFIX = 'jejak-test';
 // Tes tidak pernah memanggil Nominatim sungguhan; tes geocoding menyalakannya sendiri dengan fetch tiruan.
 process.env.GEOCODING_URL = '';
 process.env.PHOTON_URL = '';
+// Redis terpisah dari pengembangan (DB 15): cache geocoding & kunci uji tidak mengotori data dev.
+process.env.REDIS_URL = (process.env.REDIS_URL ?? 'redis://localhost:6379/0').replace(/\/\d*$/, '') + '/15';

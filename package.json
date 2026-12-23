@@ -21,6 +21,7 @@
     "db:migrate": "prisma migrate dev",
     "db:deploy": "prisma migrate deploy",
     "db:seed": "prisma db seed",
+    "demo:data": "tsx scripts/demo-data.ts",
     "openapi:export": "nest build && node dist/export-openapi.js",
     "postinstall": "prisma generate"
   },

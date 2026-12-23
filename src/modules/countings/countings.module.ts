@@ -235,6 +235,9 @@ export class CountingsService {
 
     await this.prisma.$transaction(
       async (tx) => {
+        // Kirim ulang bersamaan (jaringan lambat): yang kedua menunggu kunci siklus lalu melihat batch sudah ada.
+        await tx.$queryRaw`SELECT id FROM cash_cycles WHERE id = ${p.cashCycleId}::uuid FOR UPDATE`;
+        if (await tx.batch.count({ where: { id } })) return;
         const counter = await tx.user.findUniqueOrThrow({ where: { id: p.counterId } });
         const counterActor: Actor = { ...actor, userId: counter.id, role: counter.role };
         const tripIds = await this.assertCountable(tx, counterActor, p.cashCycleId);
@@ -255,9 +258,11 @@ export class CountingsService {
     return this.result(id);
   }
 
-  /** Status penghitungan untuk penghitung (menunggu saksi / selesai / kedaluwarsa). */
-  async result(id: string) {
+  /** Status penghitungan untuk penghitung/saksi (menunggu saksi / selesai / kedaluwarsa). */
+  async result(id: string, actor?: Actor) {
     const batch = await this.prisma.batch.findUnique({ where: { id }, include: batchInclude });
+    if (batch && actor && !(await this.prisma.batch.count({ where: { id, ...this.visibility(actor) } })))
+      throw new AppError('NOT_FOUND');
     if (batch) {
       return {
         id,
@@ -279,6 +284,8 @@ export class CountingsService {
         batch: null,
       };
     const p = JSON.parse(raw) as PendingCounting;
+    if (actor && effectiveRole(actor) === 'FIELD_TEAM' && ![p.counterId, p.witnessId].includes(actor.userId))
+      throw new AppError('NOT_FOUND');
     const witness = await this.prisma.user.findUnique({ where: { id: p.witnessId }, select: brief.select });
     return {
       id,
@@ -543,8 +550,11 @@ export class CountingsController {
   @Get(':id')
   @ApiOperation({ operationId: 'countings_get', summary: 'Status penghitungan (menunggu saksi / selesai)' })
   @ApiOkResponse({ type: CountingResultResponse })
-  async get(@Param('id', ParseUUIDPipe) id: string): Promise<CountingResultResponse> {
-    return { data: await this.countings.result(id) };
+  async get(
+    @CurrentActor() actor: Actor,
+    @Param('id', ParseUUIDPipe) id: string,
+  ): Promise<CountingResultResponse> {
+    return { data: await this.countings.result(id, actor) };
   }
 
   @Post(':id/witness-confirm')
