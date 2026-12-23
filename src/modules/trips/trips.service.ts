@@ -33,7 +33,7 @@ export const tripInclude = {
 const detailInclude = {
   ...tripInclude,
   pickups: {
-    include: { box: { select: { code: true, placeName: true } } },
+    include: { box: { select: { code: true, placeName: true } }, placement: { select: { placeName: true } } },
     orderBy: { pickedAt: 'asc' as const },
   },
 } as const;
@@ -76,7 +76,8 @@ const toPickupDto = (p: PickupRow): TripPickupDto => ({
   id: p.id,
   boxId: p.boxId,
   boxCode: p.box.code,
-  boxPlaceName: p.box.placeName,
+  // Nama tempat saat diambil (kotak bisa sudah dipindah atau ditarik).
+  boxPlaceName: p.placement?.placeName ?? p.box.placeName ?? '',
   pickedAt: p.pickedAt,
   lat: p.lat,
   lng: p.lng,
@@ -91,13 +92,18 @@ const toPickupDto = (p: PickupRow): TripPickupDto => ({
   deletedReason: p.deletedReason,
 });
 
-const toDetail = (t: TripDetailRow): TripDetailDto => ({ ...toTripDto(t), pickups: t.pickups.map(toPickupDto) });
+const toDetail = (t: TripDetailRow): TripDetailDto => ({
+  ...toTripDto(t),
+  pickups: t.pickups.map(toPickupDto),
+});
 
 /** Batas waktu klien yang masuk akal: tidak lebih dari 5 menit di depan jam server. */
 function clientTime(iso: string): Date {
   const d = new Date(iso);
   if (d.getTime() > Date.now() + 5 * 60_000)
-    throw new AppError('VALIDATION_ERROR', { fields: ['Jam di HP tidak sesuai. Periksa pengaturan tanggal & jam.'] });
+    throw new AppError('VALIDATION_ERROR', {
+      fields: ['Jam di HP tidak sesuai. Periksa pengaturan tanggal & jam.'],
+    });
   return d;
 }
 
@@ -137,7 +143,12 @@ export class TripsService {
       ...(q.status ? { status: q.status } : {}),
       ...(q.holderId ? { tripHolderId: q.holderId } : {}),
       ...(q.from || q.to
-        ? { startedAt: { ...(q.from ? { gte: new Date(q.from) } : {}), ...(q.to ? { lte: new Date(q.to) } : {}) } }
+        ? {
+            startedAt: {
+              ...(q.from ? { gte: new Date(q.from) } : {}),
+              ...(q.to ? { lte: new Date(q.to) } : {}),
+            },
+          }
         : {}),
       ...this.visibility(actor),
     };
@@ -146,7 +157,10 @@ export class TripsService {
   }
 
   async get(actor: Actor, id: string) {
-    const t = await this.prisma.trip.findFirst({ where: { id, ...this.visibility(actor) }, include: detailInclude });
+    const t = await this.prisma.trip.findFirst({
+      where: { id, ...this.visibility(actor) },
+      include: detailInclude,
+    });
     if (!t) throw new AppError('NOT_FOUND');
     return toDetail(t);
   }
@@ -177,7 +191,9 @@ export class TripsService {
         return existing; // kiriman ulang dari HP
       }
       // BR-08 (dicek juga oleh indeks unik parsial trips_one_active_per_holder).
-      const active = await tx.trip.findFirst({ where: { tripHolderId: actor.userId, status: 'IN_PROGRESS' } });
+      const active = await tx.trip.findFirst({
+        where: { tripHolderId: actor.userId, status: 'IN_PROGRESS' },
+      });
       if (active) throw new AppError('TRIP_ALREADY_ACTIVE', { tripId: active.id, code: active.code });
 
       await this.assertFieldPeople(tx, [...memberIds, dto.cashKeeperId]);
@@ -259,14 +275,20 @@ export class TripsService {
     const pushIds: string[] = [];
     const pickup = await this.prisma.$transaction(async (tx) => {
       const trip = await this.lockOwnTrip(tx, actor, tripId);
-      const existing = await tx.tripPickup.findUnique({ where: { id: dto.id }, include: detailInclude.pickups.include });
+      const existing = await tx.tripPickup.findUnique({
+        where: { id: dto.id },
+        include: detailInclude.pickups.include,
+      });
       if (existing) {
         if (existing.tripId !== tripId) throw new AppError('ALREADY_EXISTS');
         return existing;
       }
       if (trip.status !== 'IN_PROGRESS') throw new AppError('TRIP_NOT_EDITABLE');
 
-      const box = await tx.box.findUnique({ where: { id: dto.boxId }, select: { id: true, code: true } });
+      const box = await tx.box.findUnique({
+        where: { id: dto.boxId },
+        select: { id: true, code: true, placements: { where: { removedAt: null }, select: { id: true } } },
+      });
       if (!box) throw new AppError('NOT_FOUND', { boxId: dto.boxId });
       // BR-07 (indeks unik parsial trip_pickups_trip_box_active sebagai pengaman terakhir).
       if (await tx.tripPickup.count({ where: { tripId, boxId: dto.boxId, deletedAt: null } }))
@@ -294,6 +316,7 @@ export class TripsService {
             id: dto.id,
             tripId,
             boxId: dto.boxId,
+            placementId: box.placements[0]?.id ?? null,
             pickedAt,
             lat: dto.lat ?? null,
             lng: dto.lng ?? null,
@@ -351,7 +374,10 @@ export class TripsService {
         },
         tx,
       );
-      return tx.tripPickup.findUniqueOrThrow({ where: { id: dto.id }, include: detailInclude.pickups.include });
+      return tx.tripPickup.findUniqueOrThrow({
+        where: { id: dto.id },
+        include: detailInclude.pickups.include,
+      });
     });
     await this.notifications.push(pushIds);
     return toPickupDto(pickup);
@@ -365,7 +391,10 @@ export class TripsService {
       if (!p) throw new AppError('NOT_FOUND');
       if (p.deletedAt) return this.getIn(tx, tripId);
       if (trip.status !== 'IN_PROGRESS') throw new AppError('TRIP_NOT_EDITABLE');
-      await tx.tripPickup.update({ where: { id: pickupId }, data: { deletedAt: new Date(), deletedReason: reason } });
+      await tx.tripPickup.update({
+        where: { id: pickupId },
+        data: { deletedAt: new Date(), deletedReason: reason },
+      });
       await tx.trip.update({ where: { id: tripId }, data: { pickupCount: { decrement: 1 } } });
       await tx.$executeRaw`
         UPDATE boxes SET last_picked_at = (
@@ -401,7 +430,8 @@ export class TripsService {
       const otherMembers = (await tx.tripMember.findMany({ where: { tripId } })).filter(
         (m) => m.userId !== actor.userId,
       );
-      const needConfirm = (await this.settings.get('trip_member_confirmation_enabled')) && otherMembers.length > 0;
+      const needConfirm =
+        (await this.settings.get('trip_member_confirmation_enabled')) && otherMembers.length > 0;
 
       await tx.trip.update({
         where: { id: tripId },
@@ -463,7 +493,12 @@ export class TripsService {
       });
       await this.audit.log(
         actor,
-        { action: 'TRIP_CANCELLED', entityType: 'trip', entityId: tripId, after: { reason: dto.reason ?? null } },
+        {
+          action: 'TRIP_CANCELLED',
+          entityType: 'trip',
+          entityId: tripId,
+          after: { reason: dto.reason ?? null },
+        },
         tx,
       );
       return this.getIn(tx, tripId);
@@ -478,7 +513,9 @@ export class TripsService {
     const pushIds: string[] = [];
     const trip = await this.prisma.$transaction(async (tx) => {
       const trip = await this.lockTrip(tx, tripId);
-      const member = await tx.tripMember.findUnique({ where: { tripId_userId: { tripId, userId: actor.userId } } });
+      const member = await tx.tripMember.findUnique({
+        where: { tripId_userId: { tripId, userId: actor.userId } },
+      });
       if (!member) throw new AppError('FORBIDDEN');
       if (trip.status !== 'AWAITING_CONFIRM') throw new AppError('TRIP_NOT_EDITABLE');
       if (member.confirmation !== 'PENDING') return this.getIn(tx, tripId);
@@ -527,10 +564,15 @@ export class TripsService {
     return this.prisma.$transaction(async (tx) => {
       const trip = await this.lockTrip(tx, tripId);
       if (trip.cashKeeperId !== actor.userId) throw new AppError('FORBIDDEN');
-      if (!['IN_CASH', 'AWAITING_CONFIRM', 'COUNTED'].includes(trip.status)) throw new AppError('TRIP_NOT_EDITABLE');
+      if (!['IN_CASH', 'AWAITING_CONFIRM', 'COUNTED'].includes(trip.status))
+        throw new AppError('TRIP_NOT_EDITABLE');
       if (!trip.cashKeeperConfirmedAt) {
         await tx.trip.update({ where: { id: tripId }, data: { cashKeeperConfirmedAt: new Date() } });
-        await this.audit.log(actor, { action: 'TRIP_CASH_RECEIVED', entityType: 'trip', entityId: tripId }, tx);
+        await this.audit.log(
+          actor,
+          { action: 'TRIP_CASH_RECEIVED', entityType: 'trip', entityId: tripId },
+          tx,
+        );
       }
       return this.getIn(tx, tripId);
     });
@@ -550,7 +592,10 @@ export class TripsService {
       const pushIds = await this.prisma.$transaction(async (tx) => {
         const trip = await this.lockTrip(tx, id);
         if (trip.status !== 'AWAITING_CONFIRM') return [];
-        await tx.tripMember.updateMany({ where: { tripId: id, confirmation: 'PENDING' }, data: { confirmation: 'NO_RESPONSE' } });
+        await tx.tripMember.updateMany({
+          where: { tripId: id, confirmation: 'PENDING' },
+          data: { confirmation: 'NO_RESPONSE' },
+        });
         await moveTripToCash(tx, trip);
         await this.audit.log(null, { action: 'TRIP_CONFIRM_TIMEOUT', entityType: 'trip', entityId: id }, tx);
         return this.notifyKeeper(tx, trip);
@@ -592,7 +637,10 @@ export class TripsService {
   }
 
   /** Penyimpan kas yang bukan pemegang diberi tahu ada kas masuk (FR-CASH-003). */
-  private async notifyKeeper(tx: Tx, trip: { id: string; code: string; tripHolderId: string; cashKeeperId: string }) {
+  private async notifyKeeper(
+    tx: Tx,
+    trip: { id: string; code: string; tripHolderId: string; cashKeeperId: string },
+  ) {
     if (trip.cashKeeperId === trip.tripHolderId) return [];
     return this.notifications.notify(tx, [trip.cashKeeperId], {
       type: 'CASH_TRANSFER_REQUEST',

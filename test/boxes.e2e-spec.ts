@@ -54,14 +54,14 @@ describe('Kotak amal + sinkron (e2e)', () => {
     expect(res.body.data).toMatchObject({
       code: `JA-${areaCode}-0001`,
       status: 'ACTIVE',
-      dataStatus: 'DRAFT',
+      placement: { placedBy: { id: tl.user.id } },
     });
     expect(res.body.data.photos).toHaveLength(2);
     const again = await http().post('/api/v1/boxes').set(tl.auth).send(body).expect(200);
     expect(again.body.data.id).toBe(body.id);
     expect(await prisma.box.count({ where: { id: body.id } })).toBe(1);
     const hist = await http().get(`/api/v1/boxes/${body.id}/history`).set(tl.auth).expect(200);
-    expect(hist.body.data.map((h: { changeType: string }) => h.changeType)).toEqual(['CREATED']);
+    expect(hist.body.data.map((h: { changeType: string }) => h.changeType)).toEqual(['PLACED', 'CREATED']);
   });
 
   it('kode lama dari catatan kertas dipakai apa adanya dan tetap unik (D4)', async () => {
@@ -133,21 +133,6 @@ describe('Kotak amal + sinkron (e2e)', () => {
       .expect(201);
   });
 
-  it('kotak berstatus selain ACTIVE tidak dihitung duplikat', async () => {
-    const first = await boxBody();
-    await http().post('/api/v1/boxes').set(tl.auth).send(first).expect(201);
-    await http()
-      .post(`/api/v1/boxes/${first.id}/status`)
-      .set(tl.auth)
-      .send({ status: 'WITHDRAWN', note: 'Ditarik pengurus masjid' })
-      .expect(200);
-    await http()
-      .post('/api/v1/boxes')
-      .set(tl.auth)
-      .send(await boxBody(north(first, 5)))
-      .expect(201);
-  });
-
   it('10 kotak bersamaan di area yang sama → kode otomatis tetap unik dan berurutan (BR-30)', async () => {
     const code = letters(6);
     const area = await prisma.area.create({ data: { code, name: 'Paralel' } });
@@ -160,7 +145,7 @@ describe('Kotak amal + sinkron (e2e)', () => {
     );
   });
 
-  it('ubah lokasi → LOCATION_CHANGED; status butuh catatan; verifikasi hanya SA web (FR-BOX-007/008/010)', async () => {
+  it('koreksi lokasi → LOCATION_CHANGED (penempatan ikut berubah); kotak terpasang tidak bisa diubah statusnya (FR-BOX-007/008)', async () => {
     const body = await boxBody();
     await http().post('/api/v1/boxes').set(tl.auth).send(body).expect(201);
     const moved = north(body, 40);
@@ -170,23 +155,23 @@ describe('Kotak amal + sinkron (e2e)', () => {
       .send({ ...moved, landmark: 'Depan toko' })
       .expect(200);
     await http().post(`/api/v1/boxes/${body.id}/status`).set(tl.auth).send({ status: 'DAMAGED' }).expect(400);
-    await http()
+    const placed = await http()
       .post(`/api/v1/boxes/${body.id}/status`)
       .set(tl.auth)
       .send({ status: 'DAMAGED', note: 'Gembok rusak' })
-      .expect(200);
-    await http().post(`/api/v1/boxes/${body.id}/verify`).set(tl.auth).expect(403);
-    const v = await http().post(`/api/v1/boxes/${body.id}/verify`).set(sa.auth).expect(200);
-    expect(v.body.data).toMatchObject({ dataStatus: 'VERIFIED', verifiedBy: { id: sa.user.id } });
+      .expect(409);
+    expect(placed.body.error.code).toBe('BOX_ALREADY_PLACED');
 
     const hist = await http().get(`/api/v1/boxes/${body.id}/history`).set(tl.auth).expect(200);
     expect(hist.body.data.map((h: { changeType: string }) => h.changeType)).toEqual([
-      'VERIFIED',
-      'STATUS_CHANGED',
       'LOCATION_CHANGED',
+      'PLACED',
       'CREATED',
     ]);
-    const loc = hist.body.data[2];
+    const [p] = (await http().get(`/api/v1/boxes/${body.id}/placements`).set(tl.auth).expect(200)).body.data;
+    expect(p).toMatchObject({ landmark: 'Depan toko', removedAt: null });
+    expect(p.lat).toBeCloseTo(moved.lat, 6);
+    const loc = hist.body.data[0];
     expect(loc.after).toMatchObject({ landmark: 'Depan toko' });
     expect(loc.before.lat).toBeCloseTo(body.lat, 6);
     expect(
@@ -248,7 +233,7 @@ describe('Kotak amal + sinkron (e2e)', () => {
     expect(first.body.data[2]).toMatchObject({ retryable: false, error: { code: 'VALIDATION_ERROR' } });
     const again = await http().post('/api/v1/sync/push').set(tl.auth).send({ ops }).expect(200);
     expect(again.body.data).toEqual(first.body.data);
-    expect(await prisma.boxHistory.count({ where: { boxId: body.id } })).toBe(2);
+    expect(await prisma.boxHistory.count({ where: { boxId: body.id } })).toBe(3); // CREATED, PLACED, UPDATED
 
     const pulled = await http().get(`/api/v1/sync/pull?since=${cursor}`).set(tl.auth).expect(200);
     expect(pulled.body.data.boxes.map((b: { id: string }) => b.id)).toContain(body.id);
@@ -280,5 +265,277 @@ describe('Kotak amal + sinkron (e2e)', () => {
     expect(stats.body.data.byArea.find((a: { code: string }) => a.code === areaCode).count).toBeGreaterThan(
       3,
     );
+  });
+
+  // ---- kotak vs penempatan (gudang, pasang, tarik, pindah) ----
+
+  function startTrip(s = tl) {
+    return http()
+      .post('/api/v1/trips')
+      .set(s.auth)
+      .send({ id: uuidv7(), memberIds: [], cashKeeperId: s.user.id, startedAt: new Date().toISOString() })
+      .expect(200)
+      .then((r) => r.body.data.id as string);
+  }
+  async function endTrips(s = tl) {
+    await prisma.trip.updateMany({
+      where: { tripHolderId: s.user.id, status: 'IN_PROGRESS' },
+      data: { status: 'CANCELLED' },
+    });
+  }
+  const pickupBody = (over: Record<string, unknown> = {}) => ({
+    id: uuidv7(),
+    pickedAt: new Date().toISOString(),
+    condition: 'NORMAL',
+    ...over,
+  });
+  async function placeBody(over: Record<string, unknown> = {}) {
+    const { id: _id, ...rest } = await boxBody(over);
+    void _id;
+    return { placementId: uuidv7(), ...rest };
+  }
+
+  it('kotak gudang: tanpa lokasi → STORED, area boleh kosong asal kode diisi, tidak tampil di peta', async () => {
+    const pic = await loginAs(app, 'TREASURER', 'WEB');
+    const noCode = await http().post('/api/v1/boxes').set(tl.auth).send({ id: uuidv7() }).expect(400);
+    expect(noCode.body.error.code).toBe('VALIDATION_ERROR');
+    const code = `GDG-${letters(5)}`;
+    const res = await http()
+      .post('/api/v1/boxes')
+      .set(tl.auth)
+      .send({ id: uuidv7(), code, picUserId: pic.user.id, boxType: 'MEDIUM' })
+      .expect(201);
+    expect(res.body.data).toMatchObject({
+      code,
+      status: 'STORED',
+      area: null,
+      placement: null,
+      lat: null,
+      pic: { id: pic.user.id },
+      photos: [],
+    });
+    // Dengan area tanpa kode: kode otomatis tetap jalan.
+    const auto = await http().post('/api/v1/boxes').set(tl.auth).send({ id: uuidv7(), areaId }).expect(201);
+    expect(auto.body.data.code).toMatch(new RegExp(`^JA-${areaCode}-\\d{4}$`));
+    // Kotak gudang tidak bisa diberi titik lewat ubah data; harus "pasang".
+    const patch = await http()
+      .patch(`/api/v1/boxes/${res.body.data.id}`)
+      .set(tl.auth)
+      .send(spot())
+      .expect(409);
+    expect(patch.body.error.code).toBe('BOX_NOT_PLACED');
+    // Status manual boleh untuk kotak yang tidak terpasang, ACTIVE tidak.
+    await http()
+      .post(`/api/v1/boxes/${res.body.data.id}/status`)
+      .set(tl.auth)
+      .send({ status: 'ACTIVE', note: 'coba' })
+      .expect(400);
+    await http()
+      .post(`/api/v1/boxes/${res.body.data.id}/status`)
+      .set(tl.auth)
+      .send({ status: 'DAMAGED', note: 'Engsel patah' })
+      .expect(200);
+    const map = await http().get('/api/v1/boxes/map').set(tl.auth).expect(200);
+    expect(map.body.data.map((b: { id: string }) => b.id)).not.toContain(res.body.data.id);
+    const list = await http().get(`/api/v1/boxes?picUserId=${pic.user.id}`).set(sa.auth).expect(200);
+    expect(list.body.data.map((b: { id: string }) => b.id)).toEqual([res.body.data.id]);
+    // PIC harus akun aktif.
+    const bad = await http()
+      .post('/api/v1/boxes')
+      .set(tl.auth)
+      .send({ id: uuidv7(), code: `X-${letters(5)}`, picUserId: uuidv7() });
+    expect(bad.status).toBe(400);
+  });
+
+  it('pasang kotak gudang: wajib lokasi + foto, idempoten, hanya tim lapangan di Android', async () => {
+    const created = await http()
+      .post('/api/v1/boxes')
+      .set(tl.auth)
+      .send({ id: uuidv7(), code: `PSG-${letters(5)}` })
+      .expect(201);
+    const id = created.body.data.id;
+    const body = await placeBody({ contactName: 'Pak Imam', contactPhone: '081200000001' });
+    await http().post(`/api/v1/boxes/${id}/place`).set(sa.auth).send(body).expect(403);
+    await http()
+      .post(`/api/v1/boxes/${id}/place`)
+      .set(tl.auth)
+      .send({ ...body, photos: body.photos.slice(0, 1) })
+      .expect(400);
+    const res = await http().post(`/api/v1/boxes/${id}/place`).set(tl.auth).send(body).expect(200);
+    expect(res.body.data).toMatchObject({
+      status: 'ACTIVE',
+      placeName: 'Masjid Uji',
+      area: { id: areaId },
+      contactName: 'Pak Imam',
+      placement: { id: body.placementId },
+    });
+    expect(res.body.data.installedAt).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    await http().post(`/api/v1/boxes/${id}/place`).set(tl.auth).send(body).expect(200); // kiriman ulang
+    const twice = await http()
+      .post(`/api/v1/boxes/${id}/place`)
+      .set(tl.auth)
+      .send(await placeBody())
+      .expect(409);
+    expect(twice.body.error.code).toBe('BOX_ALREADY_PLACED');
+    expect(await prisma.boxPhoto.count({ where: { boxId: id, placementId: body.placementId } })).toBe(2);
+  });
+
+  it('tarik kotak: wajib perjalanan aktif; isi masuk perjalanan, penempatan ditutup, kotak ke gudang', async () => {
+    await endTrips();
+    const body = await boxBody();
+    await http().post('/api/v1/boxes').set(tl.auth).send(body).expect(201);
+    const noTrip = await http()
+      .post(`/api/v1/boxes/${body.id}/withdraw`)
+      .set(tl.auth)
+      .send({ reason: 'Tempat tutup', pickup: pickupBody() })
+      .expect(409);
+    expect(noTrip.body.error.code).toBe('ACTIVE_TRIP_REQUIRED');
+
+    const tripId = await startTrip();
+    const noPickup = await http()
+      .post(`/api/v1/boxes/${body.id}/withdraw`)
+      .set(tl.auth)
+      .send({ reason: 'Tempat tutup' })
+      .expect(400);
+    expect(noPickup.body.error.code).toBe('VALIDATION_ERROR');
+    const pk = pickupBody({ ...body, condition: 'PLACE_CLOSED' });
+    const res = await http()
+      .post(`/api/v1/boxes/${body.id}/withdraw`)
+      .set(tl.auth)
+      .send({
+        reason: 'Tempat tutup permanen',
+        pickup: { id: pk.id, pickedAt: pk.pickedAt, condition: pk.condition, lat: body.lat, lng: body.lng },
+      })
+      .expect(200);
+    expect(res.body.data).toMatchObject({
+      status: 'STORED',
+      placement: null,
+      lat: null,
+      placeName: null,
+      photos: [],
+    });
+    expect(res.body.data.code).toMatch(new RegExp(`^JA-${areaCode}-`));
+
+    const pickup = await prisma.tripPickup.findUniqueOrThrow({ where: { id: pk.id } });
+    expect(pickup).toMatchObject({ tripId, boxId: body.id, condition: 'PLACE_CLOSED' });
+    const [pl] = (await http().get(`/api/v1/boxes/${body.id}/placements`).set(tl.auth).expect(200)).body.data;
+    expect(pl).toMatchObject({
+      removedReason: 'Tempat tutup permanen',
+      removedTripId: tripId,
+      pickupCount: 1,
+    });
+    expect(pickup.placementId).toBe(pl.id);
+    const trip = await http().get(`/api/v1/trips/${tripId}`).set(tl.auth).expect(200);
+    expect(trip.body.data.pickups[0]).toMatchObject({ boxId: body.id, boxPlaceName: 'Masjid Uji' });
+
+    // Kotak gudang tidak dihitung duplikat: kotak baru di titik yang sama boleh tanpa alasan.
+    await http()
+      .post('/api/v1/boxes')
+      .set(tl.auth)
+      .send(await boxBody(north(body, 3)))
+      .expect(201);
+    const again = await http()
+      .post(`/api/v1/boxes/${body.id}/withdraw`)
+      .set(tl.auth)
+      .send({ reason: 'lagi' })
+      .expect(409);
+    expect(again.body.error.code).toBe('BOX_NOT_PLACED');
+    const hist = await http().get(`/api/v1/boxes/${body.id}/history`).set(tl.auth).expect(200);
+    expect(hist.body.data[0]).toMatchObject({ changeType: 'REMOVED', note: 'Tempat tutup permanen' });
+    await endTrips();
+  });
+
+  it('tarik kotak yang sudah diambil di perjalanan ini memakai pengambilan itu (tidak dobel)', async () => {
+    await endTrips();
+    const body = await boxBody();
+    await http().post('/api/v1/boxes').set(tl.auth).send(body).expect(201);
+    const tripId = await startTrip();
+    const pk = pickupBody({ boxId: body.id });
+    await http().post(`/api/v1/trips/${tripId}/pickups`).set(tl.auth).send(pk).expect(200);
+    await http()
+      .post(`/api/v1/boxes/${body.id}/withdraw`)
+      .set(tl.auth)
+      .send({ reason: 'Dibawa pulang' })
+      .expect(200);
+    expect(await prisma.tripPickup.count({ where: { tripId, boxId: body.id } })).toBe(1);
+    expect((await prisma.boxPlacement.findFirstOrThrow({ where: { boxId: body.id } })).removedPickupId).toBe(
+      pk.id,
+    );
+    await endTrips();
+  });
+
+  it('pindah kotak: kode tetap, area ikut penempatan baru, riwayat 2 penempatan; bendahara & web ditolak', async () => {
+    await endTrips();
+    const body = await boxBody();
+    const created = await http().post('/api/v1/boxes').set(tl.auth).send(body).expect(201);
+    const code2 = letters(6);
+    const area2 = (await prisma.area.create({ data: { code: code2, name: `Area ${code2}` } })).id;
+    const tripId = await startTrip();
+    const move = {
+      ...(await placeBody({ areaId: area2, placeName: 'Warung Baru' })),
+      reason: 'Pindah ke warung',
+      pickup: pickupBody(),
+    };
+    const bnd = await loginAs(app, 'TREASURER', 'ANDROID');
+    await http().post(`/api/v1/boxes/${body.id}/move`).set(bnd.auth).send(move).expect(403);
+    await http().post(`/api/v1/boxes/${body.id}/move`).set(sa.auth).send(move).expect(403);
+    const res = await http().post(`/api/v1/boxes/${body.id}/move`).set(tl.auth).send(move).expect(200);
+    expect(res.body.data).toMatchObject({
+      code: created.body.data.code,
+      status: 'ACTIVE',
+      placeName: 'Warung Baru',
+      area: { id: area2 },
+      placement: { id: move.placementId },
+    });
+    await http().post(`/api/v1/boxes/${body.id}/move`).set(tl.auth).send(move).expect(200); // kiriman ulang
+    const pls = (await http().get(`/api/v1/boxes/${body.id}/placements`).set(tl.auth).expect(200)).body.data;
+    expect(
+      pls.map((p: { placeName: string; removedAt: string | null }) => [p.placeName, !!p.removedAt]),
+    ).toEqual([
+      ['Warung Baru', false],
+      ['Masjid Uji', true],
+    ]);
+    expect(pls[1].removedTripId).toBe(tripId);
+    expect(
+      await prisma.boxPhoto.count({
+        where: { boxId: body.id, isActive: true, placementId: move.placementId },
+      }),
+    ).toBe(2);
+    expect(await prisma.boxPhoto.count({ where: { boxId: body.id, isActive: true } })).toBe(2);
+    await endTrips();
+  });
+
+  it('pindah ke titik dekat kotak lain tanpa alasan ditolak sebelum isi dicatat (BR-25)', async () => {
+    await endTrips();
+    const other = await boxBody();
+    await http().post('/api/v1/boxes').set(tl.auth).send(other).expect(201);
+    const body = await boxBody();
+    await http().post('/api/v1/boxes').set(tl.auth).send(body).expect(201);
+    const tripId = await startTrip();
+    const move = { ...(await placeBody(north(other, 5))), reason: 'Pindah', pickup: pickupBody() };
+    const res = await http().post(`/api/v1/boxes/${body.id}/move`).set(tl.auth).send(move).expect(422);
+    expect(res.body.error.code).toBe('DUPLICATE_REASON_REQUIRED');
+    expect(await prisma.tripPickup.count({ where: { tripId } })).toBe(0);
+    expect((await prisma.box.findUniqueOrThrow({ where: { id: body.id } })).status).toBe('ACTIVE');
+    await endTrips();
+  });
+
+  it('konkurensi: dua tarik bersamaan → hanya satu berhasil, satu penempatan ditutup', async () => {
+    await endTrips();
+    const body = await boxBody();
+    await http().post('/api/v1/boxes').set(tl.auth).send(body).expect(201);
+    await startTrip();
+    const res = await Promise.all(
+      [0, 1].map(() =>
+        http()
+          .post(`/api/v1/boxes/${body.id}/withdraw`)
+          .set(tl.auth)
+          .send({ reason: 'Bersamaan', pickup: pickupBody() }),
+      ),
+    );
+    expect(res.map((r) => r.status).sort()).toEqual([200, 409]);
+    expect(await prisma.tripPickup.count({ where: { boxId: body.id, deletedAt: null } })).toBe(1);
+    expect(await prisma.boxPlacement.count({ where: { boxId: body.id, removedAt: { not: null } } })).toBe(1);
+    await endTrips();
   });
 });

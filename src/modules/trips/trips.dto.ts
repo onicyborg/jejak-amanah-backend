@@ -60,7 +60,11 @@ export class StartTripDto extends LocationFields {
   @IsUUID()
   cashKeeperId!: string;
 
-  @ApiPropertyOptional({ type: String, nullable: true, description: 'Foto dana sebelum (BR-05), purpose CASH_BEFORE' })
+  @ApiPropertyOptional({
+    type: String,
+    nullable: true,
+    description: 'Foto dana sebelum (BR-05), purpose CASH_BEFORE',
+  })
   @IsOptional()
   @IsUUID()
   beforePhotoMediaId?: string | null;
@@ -125,7 +129,8 @@ export class CancelTripDto {
 }
 
 export class ConfirmTripDto {
-  @ApiProperty({ enum: ['CONFIRM', 'DISPUTE'] }) @IsIn(['CONFIRM', 'DISPUTE']) decision!: 'CONFIRM' | 'DISPUTE';
+  @ApiProperty({ enum: ['CONFIRM', 'DISPUTE'] }) @IsIn(['CONFIRM', 'DISPUTE']) decision!:
+    'CONFIRM' | 'DISPUTE';
   @ApiPropertyOptional({ type: String, nullable: true, description: 'Wajib saat DISPUTE' })
   @IsOptional()
   @Transform(trim)
@@ -136,7 +141,10 @@ export class ConfirmTripDto {
 
 export class TripQuery extends CursorQuery {
   @ApiPropertyOptional({ enum: TRIP_STATUSES }) @IsOptional() @IsIn(TRIP_STATUSES) status?: TripStatus;
-  @ApiPropertyOptional({ description: 'Filter pemegang dana perjalanan' }) @IsOptional() @IsUUID() holderId?: string;
+  @ApiPropertyOptional({ description: 'Filter pemegang dana perjalanan' })
+  @IsOptional()
+  @IsUUID()
+  holderId?: string;
   @ApiPropertyOptional({ description: 'Dari tanggal (ISO)' }) @IsOptional() @IsDateString() from?: string;
   @ApiPropertyOptional({ description: 'Sampai tanggal (ISO)' }) @IsOptional() @IsDateString() to?: string;
 }
@@ -236,4 +244,3 @@ export class TripPageResponse {
 export class PickupResponse {
   @ApiProperty({ type: TripPickupDto }) data!: TripPickupDto;
 }
-

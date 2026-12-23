@@ -95,8 +95,7 @@ describe('Izin efektif (FR-AUTH-021, BR-33)', () => {
   it('fitur khusus SA tidak pernah muncul di Android', () => {
     for (const role of ['FIELD_TEAM', 'TREASURER'] as const) {
       const p = permissionsFor('ANDROID', role);
-      for (const saOnly of ['user.manage', 'settings.manage', 'box.verify', 'bank.verify'])
-        expect(p).not.toContain(saOnly);
+      for (const saOnly of ['user.manage', 'settings.manage', 'bank.verify']) expect(p).not.toContain(saOnly);
     }
   });
 

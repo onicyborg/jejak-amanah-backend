@@ -114,7 +114,12 @@ export class TotpService {
     throw new AppError('TOTP_INVALID', { attemptsLeft: MAX_FAILS - fails });
   }
 
-  private async notifyAdmins(tx: Tx, userId: string, type: 'BACKUP_CODE_USED' | 'TOTP_LOCKED', title: string) {
+  private async notifyAdmins(
+    tx: Tx,
+    userId: string,
+    type: 'BACKUP_CODE_USED' | 'TOTP_LOCKED',
+    title: string,
+  ) {
     const user = await tx.user.findUnique({ where: { id: userId }, select: { fullName: true } });
     const admins = await this.notifications.usersWithRole(tx, ['SUPER_ADMIN']);
     return this.notifications.notify(tx, admins, {

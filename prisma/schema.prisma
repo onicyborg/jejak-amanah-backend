@@ -102,8 +102,9 @@ model Area {
   updatedAt   DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz
   deletedAt   DateTime? @map("deleted_at") @db.Timestamptz
 
-  users User[]
-  boxes Box[]
+  users      User[]
+  boxes      Box[]
+  placements BoxPlacement[]
 
   @@map("areas")
 }
@@ -131,14 +132,16 @@ model User {
   createdAt          DateTime   @default(now()) @map("created_at") @db.Timestamptz
   updatedAt          DateTime   @default(now()) @updatedAt @map("updated_at") @db.Timestamptz
 
-  defaultArea   Area?            @relation(fields: [defaultAreaId], references: [id])
-  devices       UserDevice[]
-  backupCodes   UserBackupCode[]
-  media         Media[]
-  boxesCreated  Box[]            @relation("BoxCreatedBy")
-  boxesVerified Box[]            @relation("BoxVerifiedBy")
-  boxPhotos     BoxPhoto[]
-  boxHistories  BoxHistory[]
+  defaultArea       Area?            @relation(fields: [defaultAreaId], references: [id])
+  devices           UserDevice[]
+  backupCodes       UserBackupCode[]
+  media             Media[]
+  boxesCreated      Box[]            @relation("BoxCreatedBy")
+  boxesPic          Box[]            @relation("BoxPic")
+  placementsPlaced  BoxPlacement[]   @relation("PlacementPlacedBy")
+  placementsRemoved BoxPlacement[]   @relation("PlacementRemovedBy")
+  boxPhotos         BoxPhoto[]
+  boxHistories      BoxHistory[]
 
   teamsKeeping       Team[]                  @relation("TeamCashKeeper")
   teamMemberships    TeamMember[]
@@ -285,21 +288,15 @@ model Media {
   @@map("media")
 }
 
+/// ACTIVE = terpasang (punya penempatan aktif). STORED = di gudang/belum dipasang (dulu WITHDRAWN).
 enum BoxStatus {
   ACTIVE
   DAMAGED
   LOST
-  WITHDRAWN
+  STORED
   INACTIVE
 
   @@map("box_status")
-}
-
-enum BoxDataStatus {
-  DRAFT
-  VERIFIED
-
-  @@map("box_data_status")
 }
 
 enum AddressSource {
@@ -334,17 +331,75 @@ enum BoxChangeType {
   STATUS_CHANGED
   PHOTO_ADDED
   PHOTO_REPLACED
+  /// Riwayat lama saja; verifikasi data kotak sudah dihapus.
   VERIFIED
+  PLACED
+  REMOVED
 
   @@map("box_change_type")
 }
 
-/// Kotak amal. BR-23: tidak ada hard delete; penghapusan = ubah status. `geog` diisi trigger (prisma/sql).
+/// Kotak amal (benda fisik: kode, stiker QR, PIC). BR-23: tidak ada hard delete.
+/// Kolom lokasi = salinan penempatan aktif (box_placements), ditulis hanya bersama penempatan dalam satu
+/// transaksi; kosong bila kotak di gudang. `geog` diisi trigger (prisma/sql).
 model Box {
   id                      String                                @id @db.Uuid
   code                    String                                @unique @db.VarChar(30)
-  placeName               String                                @map("place_name") @db.VarChar(150)
+  placeName               String?                               @map("place_name") @db.VarChar(150)
+  areaId                  String?                               @map("area_id") @db.Uuid
+  lat                     Float?
+  lng                     Float?
+  geog                    Unsupported("geography(Point,4326)")?
+  gpsAccuracyM            Float?                                @map("gps_accuracy_m") @db.Real
+  address                 String?
+  addressSource           AddressSource                         @default(MANUAL) @map("address_source")
+  googlePlaceId           String?                               @map("google_place_id") @db.VarChar(255)
+  village                 String?                               @db.VarChar(100)
+  district                String?                               @db.VarChar(100)
+  city                    String?                               @db.VarChar(100)
+  landmark                String?
+  /// Kontak di tempat titipan (mis. pemilik toko); milik penempatan.
+  contactName             String?                               @map("contact_name") @db.VarChar(120)
+  contactPhone            String?                               @map("contact_phone") @db.VarChar(20)
+  /// Penanggung jawab kotak: akun aplikasi role apa pun, opsional.
+  picUserId               String?                               @map("pic_user_id") @db.Uuid
+  boxType                 BoxType?                              @map("box_type")
+  installedAt             DateTime?                             @map("installed_at") @db.Date
+  targetIntervalDays      Int?                                  @map("target_interval_days")
+  status                  BoxStatus                             @default(STORED)
+  /// BR-25
+  duplicateOverrideReason String?                               @map("duplicate_override_reason")
+  lastPickedAt            DateTime?                             @map("last_picked_at") @db.Timestamptz
+  notes                   String?
+  createdBy               String                                @map("created_by") @db.Uuid
+  clientCreatedAt         DateTime?                             @map("client_created_at") @db.Timestamptz
+  serverReceivedAt        DateTime?                             @map("server_received_at") @db.Timestamptz
+  createdAt               DateTime                              @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt               DateTime                              @default(now()) @updatedAt @map("updated_at") @db.Timestamptz
+
+  area       Area?          @relation(fields: [areaId], references: [id])
+  creator    User           @relation("BoxCreatedBy", fields: [createdBy], references: [id])
+  pic        User?          @relation("BoxPic", fields: [picUserId], references: [id])
+  photos     BoxPhoto[]
+  histories  BoxHistory[]
+  pickups    TripPickup[]
+  placements BoxPlacement[]
+
+  @@index([areaId, status])
+  @@index([updatedAt])
+  @@index([picUserId])
+  @@index([geog], map: "boxes_geog_gix", type: Gist)
+  @@map("boxes")
+}
+
+/// Penempatan kotak di satu tempat titipan. Maksimal satu aktif (removed_at NULL) per kotak (indeks unik
+/// parsial di migrasi). Tarik hanya oleh tim lapangan saat perjalanan berjalan; isi kotak tercatat sebagai
+/// pengambilan di perjalanan itu (`removed_pickup_id`).
+model BoxPlacement {
+  id                      String                                @id @db.Uuid
+  boxId                   String                                @map("box_id") @db.Uuid
   areaId                  String                                @map("area_id") @db.Uuid
+  placeName               String                                @map("place_name") @db.VarChar(150)
   lat                     Float
   lng                     Float
   geog                    Unsupported("geography(Point,4326)")?
@@ -356,53 +411,52 @@ model Box {
   district                String?                               @db.VarChar(100)
   city                    String?                               @db.VarChar(100)
   landmark                String?
-  picName                 String?                               @map("pic_name") @db.VarChar(120)
-  picPhone                String?                               @map("pic_phone") @db.VarChar(20)
-  boxType                 BoxType?                              @map("box_type")
-  installedAt             DateTime?                             @map("installed_at") @db.Date
-  targetIntervalDays      Int?                                  @map("target_interval_days")
-  status                  BoxStatus                             @default(ACTIVE)
-  dataStatus              BoxDataStatus                         @default(DRAFT) @map("data_status")
-  verifiedBy              String?                               @map("verified_by") @db.Uuid
-  verifiedAt              DateTime?                             @map("verified_at") @db.Timestamptz
+  contactName             String?                               @map("contact_name") @db.VarChar(120)
+  contactPhone            String?                               @map("contact_phone") @db.VarChar(20)
   /// BR-25
   duplicateOverrideReason String?                               @map("duplicate_override_reason")
-  lastPickedAt            DateTime?                             @map("last_picked_at") @db.Timestamptz
-  notes                   String?
-  createdBy               String                                @map("created_by") @db.Uuid
-  clientCreatedAt         DateTime?                             @map("client_created_at") @db.Timestamptz
-  serverReceivedAt        DateTime?                             @map("server_received_at") @db.Timestamptz
+  placedAt                DateTime                              @map("placed_at") @db.Timestamptz
+  placedBy                String                                @map("placed_by") @db.Uuid
+  removedAt               DateTime?                             @map("removed_at") @db.Timestamptz
+  removedBy               String?                               @map("removed_by") @db.Uuid
+  removedReason           String?                               @map("removed_reason")
+  removedPickupId         String?                               @map("removed_pickup_id") @db.Uuid
   createdAt               DateTime                              @default(now()) @map("created_at") @db.Timestamptz
   updatedAt               DateTime                              @default(now()) @updatedAt @map("updated_at") @db.Timestamptz
 
-  area      Area         @relation(fields: [areaId], references: [id])
-  creator   User         @relation("BoxCreatedBy", fields: [createdBy], references: [id])
-  verifier  User?        @relation("BoxVerifiedBy", fields: [verifiedBy], references: [id])
-  photos    BoxPhoto[]
-  histories BoxHistory[]
-  pickups   TripPickup[]
+  box           Box          @relation(fields: [boxId], references: [id])
+  area          Area         @relation(fields: [areaId], references: [id])
+  placer        User         @relation("PlacementPlacedBy", fields: [placedBy], references: [id])
+  remover       User?        @relation("PlacementRemovedBy", fields: [removedBy], references: [id])
+  removedPickup TripPickup?  @relation("PlacementRemovedPickup", fields: [removedPickupId], references: [id])
+  photos        BoxPhoto[]
+  pickups       TripPickup[] @relation("PickupPlacement")
 
-  @@index([areaId, status])
-  @@index([updatedAt])
-  @@index([geog], map: "boxes_geog_gix", type: Gist)
-  @@map("boxes")
+  @@index([boxId, placedAt])
+  @@index([areaId])
+  @@index([geog], map: "box_placements_geog_gix", type: Gist)
+  @@map("box_placements")
 }
 
 /// Foto aktif: tepat satu POSITION dan satu STOREFRONT (indeks unik parsial di prisma/sql). Diganti = is_active false.
 model BoxPhoto {
-  id        String       @id @default(uuid(7)) @db.Uuid
-  boxId     String       @map("box_id") @db.Uuid
-  kind      BoxPhotoKind
-  mediaId   String       @map("media_id") @db.Uuid
-  isActive  Boolean      @default(true) @map("is_active")
-  createdBy String       @map("created_by") @db.Uuid
-  createdAt DateTime     @default(now()) @map("created_at") @db.Timestamptz
+  id          String       @id @default(uuid(7)) @db.Uuid
+  boxId       String       @map("box_id") @db.Uuid
+  kind        BoxPhotoKind
+  mediaId     String       @map("media_id") @db.Uuid
+  /// Penempatan tempat foto diambil; foto nonaktif saat kotak ditarik.
+  placementId String?      @map("placement_id") @db.Uuid
+  isActive    Boolean      @default(true) @map("is_active")
+  createdBy   String       @map("created_by") @db.Uuid
+  createdAt   DateTime     @default(now()) @map("created_at") @db.Timestamptz
 
-  box     Box   @relation(fields: [boxId], references: [id])
-  media   Media @relation(fields: [mediaId], references: [id])
-  creator User  @relation(fields: [createdBy], references: [id])
+  box       Box           @relation(fields: [boxId], references: [id])
+  media     Media         @relation(fields: [mediaId], references: [id])
+  creator   User          @relation(fields: [createdBy], references: [id])
+  placement BoxPlacement? @relation(fields: [placementId], references: [id])
 
   @@index([boxId])
+  @@index([placementId])
   @@map("box_photos")
 }
 
@@ -619,6 +673,8 @@ model TripPickup {
   id                String          @id @db.Uuid
   tripId            String          @map("trip_id") @db.Uuid
   boxId             String          @map("box_id") @db.Uuid
+  /// Penempatan aktif saat diambil: laporan per tempat tetap benar walau kotak dipindah.
+  placementId       String?         @map("placement_id") @db.Uuid
   pickedAt          DateTime        @map("picked_at") @db.Timestamptz
   lat               Float?
   lng               Float?
@@ -634,11 +690,14 @@ model TripPickup {
   deletedReason     String?         @map("deleted_reason")
   createdAt         DateTime        @default(now()) @map("created_at") @db.Timestamptz
 
-  trip  Trip   @relation(fields: [tripId], references: [id])
-  box   Box    @relation(fields: [boxId], references: [id])
-  photo Media? @relation("PickupPhoto", fields: [photoMediaId], references: [id])
+  trip             Trip           @relation(fields: [tripId], references: [id])
+  box              Box            @relation(fields: [boxId], references: [id])
+  photo            Media?         @relation("PickupPhoto", fields: [photoMediaId], references: [id])
+  placement        BoxPlacement?  @relation("PickupPlacement", fields: [placementId], references: [id])
+  removedPlacement BoxPlacement[] @relation("PlacementRemovedPickup")
 
   @@index([boxId, pickedAt])
+  @@index([placementId])
   @@index([tripId])
   @@map("trip_pickups")
 }

@@ -10,7 +10,7 @@ export const PERMISSIONS = [
   'box.list',
   'box.create',
   'box.edit',
-  'box.verify',
+  'box.place',
   'trip.view',
   'trip.run',
   'cash.view',
@@ -31,7 +31,8 @@ export const PERMISSIONS = [
 export type Permission = (typeof PERMISSIONS)[number];
 
 const WEB: Partial<Record<UserRole, readonly Permission[]>> = {
-  SUPER_ADMIN: PERMISSIONS,
+  // Pasang / tarik / pindah kotak hanya di lapangan (Android, sambil perjalanan).
+  SUPER_ADMIN: PERMISSIONS.filter((p) => p !== 'box.place'),
   // Bendahara di web: kotak hanya lewat peta, setoran bank tanpa verifikasi, audit baca (PRD §7.1).
   TREASURER: [
     'dashboard.view',
@@ -56,6 +57,7 @@ const ANDROID: Partial<Record<UserRole, readonly Permission[]>> = {
     'box.list',
     'box.create',
     'box.edit',
+    'box.place',
     'area.manage',
     'trip.view',
     'trip.run',

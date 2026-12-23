@@ -1,4 +1,15 @@
-import { Body, Controller, Get, HttpCode, Injectable, Module, Param, ParseUUIDPipe, Post, Query } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  HttpCode,
+  Injectable,
+  Module,
+  Param,
+  ParseUUIDPipe,
+  Post,
+  Query,
+} from '@nestjs/common';
 import { ApiBearerAuth, ApiOkResponse, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { CurrentActor, Roles } from '../../common/auth/access';
 import { type Actor, effectiveRole } from '../../common/auth/actor';
@@ -78,18 +89,26 @@ export class CashService {
       ...this.visibility(actor),
     };
     const rows = await this.prisma.cashCycle.findMany({ ...pageArgs(q, where), include: cycleInclude });
-    return toPage(rows.map((c) => toCycleDto(c)), q);
+    return toPage(
+      rows.map((c) => toCycleDto(c)),
+      q,
+    );
   }
 
   async get(actor: Actor, id: string) {
-    if (!(await this.prisma.cashCycle.count({ where: { id, ...this.visibility(actor) } }))) throw new AppError('NOT_FOUND');
+    if (!(await this.prisma.cashCycle.count({ where: { id, ...this.visibility(actor) } })))
+      throw new AppError('NOT_FOUND');
     return this.detail(this.prisma, id);
   }
 
   /** FR-CASH-002: foto dana berurutan (sesudah perjalanan n ↔ sebelum perjalanan n+1). */
   async gallery(actor: Actor, id: string): Promise<GalleryItemDto[]> {
-    if (!(await this.prisma.cashCycle.count({ where: { id, ...this.visibility(actor) } }))) throw new AppError('NOT_FOUND');
-    const trips = await this.prisma.trip.findMany({ where: { cashCycleId: id }, orderBy: { startedAt: 'asc' } });
+    if (!(await this.prisma.cashCycle.count({ where: { id, ...this.visibility(actor) } })))
+      throw new AppError('NOT_FOUND');
+    const trips = await this.prisma.trip.findMany({
+      where: { cashCycleId: id },
+      orderBy: { startedAt: 'asc' },
+    });
     return trips.flatMap((t) => [
       {
         tripId: t.id,
@@ -105,7 +124,14 @@ export class CashService {
               : null,
         at: t.startedAt,
       },
-      { tripId: t.id, tripCode: t.code, kind: 'AFTER' as const, mediaId: t.afterPhotoMediaId, note: null, at: t.endedAt },
+      {
+        tripId: t.id,
+        tripCode: t.code,
+        kind: 'AFTER' as const,
+        mediaId: t.afterPhotoMediaId,
+        note: null,
+        at: t.endedAt,
+      },
     ]);
   }
 
@@ -190,20 +216,40 @@ export class CashService {
           lng: dto.lng ?? null,
           note: dto.note ?? null,
         };
-        await tx.cashCycleCustodyEvent.create({ data: { cashCycleId: cycle.id, event: 'TRANSFERRED', ...base } });
+        await tx.cashCycleCustodyEvent.create({
+          data: { cashCycleId: cycle.id, event: 'TRANSFERRED', ...base },
+        });
         const receiverCycle = await lockOpenCycle(tx, actor.userId);
         if (receiverCycle) {
           // FR-CASH-004: penerima sudah punya siklus terbuka → digabung ke siklus penerima.
           targetId = receiverCycle;
-          await tx.trip.updateMany({ where: { cashCycleId: cycle.id }, data: { cashCycleId: receiverCycle } });
-          await tx.cashCycle.update({ where: { id: cycle.id }, data: { status: 'MERGED', mergedIntoId: receiverCycle } });
+          await tx.trip.updateMany({
+            where: { cashCycleId: cycle.id },
+            data: { cashCycleId: receiverCycle },
+          });
+          await tx.cashCycle.update({
+            where: { id: cycle.id },
+            data: { status: 'MERGED', mergedIntoId: receiverCycle },
+          });
           await tx.$executeRaw`
             UPDATE cash_cycles SET first_trip_at = LEAST(first_trip_at, ${cycle.firstTripAt}), updated_at = now()
             WHERE id = ${receiverCycle}::uuid`;
           await tx.cashCycleCustodyEvent.createMany({
             data: [
-              { cashCycleId: cycle.id, event: 'MERGED', fromUserId: req.fromUserId, toUserId: actor.userId, note: `Digabung ke siklus ${receiverCycle}` },
-              { cashCycleId: receiverCycle, event: 'MERGED', fromUserId: req.fromUserId, toUserId: actor.userId, note: `Gabungan dari siklus ${cycle.id}` },
+              {
+                cashCycleId: cycle.id,
+                event: 'MERGED',
+                fromUserId: req.fromUserId,
+                toUserId: actor.userId,
+                note: `Digabung ke siklus ${receiverCycle}`,
+              },
+              {
+                cashCycleId: receiverCycle,
+                event: 'MERGED',
+                fromUserId: req.fromUserId,
+                toUserId: actor.userId,
+                note: `Gabungan dari siklus ${cycle.id}`,
+              },
             ],
           });
         } else {
@@ -244,10 +290,16 @@ export class CashService {
       },
     });
     if (!c) throw new AppError('NOT_FOUND');
-    const trips = await db.trip.findMany({ where: { cashCycleId: id }, include: tripInclude, orderBy: { startedAt: 'asc' } });
+    const trips = await db.trip.findMany({
+      where: { cashCycleId: id },
+      include: tripInclude,
+      orderBy: { startedAt: 'asc' },
+    });
     const activeTripCount =
       c.status === 'OPEN'
-        ? await db.trip.count({ where: { cashKeeperId: c.holderId, status: { in: ['IN_PROGRESS', 'AWAITING_CONFIRM'] } } })
+        ? await db.trip.count({
+            where: { cashKeeperId: c.holderId, status: { in: ['IN_PROGRESS', 'AWAITING_CONFIRM'] } },
+          })
         : 0;
     const pending = c.status === 'OPEN' ? await this.pendingRequest(db, id) : null;
     const inCash = trips.filter((t) => t.status === 'IN_CASH').length;
@@ -270,8 +322,19 @@ export class CashService {
   }
 
   private transferDto(
-    req: { id: string; cashCycleId: string; note: string | null; createdAt: Date; fromUserId: string | null; toUserId: string | null },
-    events: { id: string; fromUser: CashTransferDto['fromUser'] | null; toUser: CashTransferDto['toUser'] | null }[],
+    req: {
+      id: string;
+      cashCycleId: string;
+      note: string | null;
+      createdAt: Date;
+      fromUserId: string | null;
+      toUserId: string | null;
+    },
+    events: {
+      id: string;
+      fromUser: CashTransferDto['fromUser'] | null;
+      toUser: CashTransferDto['toUser'] | null;
+    }[],
     tripCount: number,
   ): CashTransferDto {
     const ev = events.find((e) => e.id === req.id)!;
@@ -289,7 +352,11 @@ export class CashService {
   private async incomingTransfers(userId: string): Promise<CashTransferDto[]> {
     const requests = await this.prisma.cashCycleCustodyEvent.findMany({
       where: { event: 'TRANSFER_REQUESTED', toUserId: userId, cashCycle: { status: 'OPEN' } },
-      include: { fromUser: brief, toUser: brief, cashCycle: { include: { _count: { select: { trips: true } } } } },
+      include: {
+        fromUser: brief,
+        toUser: brief,
+        cashCycle: { include: { _count: { select: { trips: true } } } },
+      },
     });
     const out: CashTransferDto[] = [];
     for (const r of requests) {
@@ -311,14 +378,19 @@ export class CashService {
   /** Permintaan pindah kas yang belum dijawab: event transfer terakhir masih TRANSFER_REQUESTED. */
   async pendingRequest(db: Tx | PrismaService, cycleId: string) {
     const last = await db.cashCycleCustodyEvent.findFirst({
-      where: { cashCycleId: cycleId, event: { in: ['TRANSFER_REQUESTED', 'TRANSFERRED', 'TRANSFER_REJECTED'] } },
+      where: {
+        cashCycleId: cycleId,
+        event: { in: ['TRANSFER_REQUESTED', 'TRANSFERRED', 'TRANSFER_REJECTED'] },
+      },
       orderBy: { id: 'desc' },
     });
     return last?.event === 'TRANSFER_REQUESTED' ? last : null;
   }
 
   private async lockCycle(tx: Tx, id: string) {
-    const rows = await tx.$queryRaw<{ id: string }[]>`SELECT id FROM cash_cycles WHERE id = ${id}::uuid FOR UPDATE`;
+    const rows = await tx.$queryRaw<
+      { id: string }[]
+    >`SELECT id FROM cash_cycles WHERE id = ${id}::uuid FOR UPDATE`;
     if (!rows.length) throw new AppError('NOT_FOUND');
     return tx.cashCycle.findUniqueOrThrow({ where: { id } });
   }
@@ -358,14 +430,20 @@ export class CashController {
   @Get('cycles/:id')
   @ApiOperation({ operationId: 'cash_cycle', summary: 'Detail siklus kas lapangan' })
   @ApiOkResponse({ type: CashCycleResponse })
-  async get(@CurrentActor() actor: Actor, @Param('id', ParseUUIDPipe) id: string): Promise<CashCycleResponse> {
+  async get(
+    @CurrentActor() actor: Actor,
+    @Param('id', ParseUUIDPipe) id: string,
+  ): Promise<CashCycleResponse> {
     return { data: await this.cash.get(actor, id) };
   }
 
   @Get('cycles/:id/gallery')
   @ApiOperation({ operationId: 'cash_gallery', summary: 'Galeri foto dana sebelum/sesudah' })
   @ApiOkResponse({ type: GalleryResponse })
-  async gallery(@CurrentActor() actor: Actor, @Param('id', ParseUUIDPipe) id: string): Promise<GalleryResponse> {
+  async gallery(
+    @CurrentActor() actor: Actor,
+    @Param('id', ParseUUIDPipe) id: string,
+  ): Promise<GalleryResponse> {
     return { data: await this.cash.gallery(actor, id) };
   }
 
@@ -385,7 +463,10 @@ export class CashController {
   @Post('transfers/:eventId/respond')
   @HttpCode(200)
   @Roles('FIELD_TEAM')
-  @ApiOperation({ operationId: 'cash_respondTransfer', summary: 'Terima (dengan foto) atau tolak pindah kas' })
+  @ApiOperation({
+    operationId: 'cash_respondTransfer',
+    summary: 'Terima (dengan foto) atau tolak pindah kas',
+  })
   @ApiOkResponse({ type: CashCycleResponse })
   async respond(
     @CurrentActor() actor: Actor,
@@ -396,5 +477,10 @@ export class CashController {
   }
 }
 
-@Module({ imports: [MediaModule], controllers: [CashController], providers: [CashService], exports: [CashService] })
+@Module({
+  imports: [MediaModule],
+  controllers: [CashController],
+  providers: [CashService],
+  exports: [CashService],
+})
 export class CashModule {}

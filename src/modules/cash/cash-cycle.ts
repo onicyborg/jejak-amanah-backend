@@ -5,7 +5,11 @@ import type { Tx } from '../../common/prisma/prisma.service';
  * masuk kas (BR-04) dan saat pindah kas. Aman dari balapan: indeks unik parsial
  * `cash_cycles(holder_id) WHERE status = 'OPEN'` + ON CONFLICT DO NOTHING lalu baca ulang dengan kunci.
  */
-export async function lockOrOpenCycle(tx: Tx, holderId: string, at: Date): Promise<{ id: string; created: boolean }> {
+export async function lockOrOpenCycle(
+  tx: Tx,
+  holderId: string,
+  at: Date,
+): Promise<{ id: string; created: boolean }> {
   const existing = await lockOpenCycle(tx, holderId);
   if (existing) return { id: existing, created: false };
   const inserted = await tx.$queryRaw<{ id: string }[]>`

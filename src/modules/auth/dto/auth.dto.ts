@@ -100,7 +100,8 @@ export class SetModeDto {
 export class SessionDto {
   @ApiProperty() accessToken!: string;
   @ApiProperty() refreshToken!: string;
-  @ApiProperty({ type: 'integer', example: 900, description: 'Masa berlaku access token (detik)' }) expiresIn!: number;
+  @ApiProperty({ type: 'integer', example: 900, description: 'Masa berlaku access token (detik)' })
+  expiresIn!: number;
 }
 
 export class LoginResultDto {

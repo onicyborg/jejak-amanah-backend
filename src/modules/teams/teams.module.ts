@@ -1,4 +1,15 @@
-import { Body, Controller, Get, Injectable, Module, Param, ParseUUIDPipe, Patch, Post, Query } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  Injectable,
+  Module,
+  Param,
+  ParseUUIDPipe,
+  Patch,
+  Post,
+  Query,
+} from '@nestjs/common';
 import {
   ApiBearerAuth,
   ApiCreatedResponse,
@@ -31,7 +42,8 @@ export class UserBriefDto {
   @ApiProperty() id!: string;
   @ApiProperty() fullName!: string;
   @ApiPropertyOptional({ type: String, nullable: true }) nickname!: string | null;
-  @ApiProperty({ enum: ['SUPER_ADMIN', 'FIELD_TEAM', 'TREASURER'] }) role!: 'SUPER_ADMIN' | 'FIELD_TEAM' | 'TREASURER';
+  @ApiProperty({ enum: ['SUPER_ADMIN', 'FIELD_TEAM', 'TREASURER'] }) role!:
+    'SUPER_ADMIN' | 'FIELD_TEAM' | 'TREASURER';
 }
 
 export class TeamMemberInput {
@@ -120,7 +132,10 @@ export class TeamsService {
 
   async list(actor: Actor, q: TeamQuery) {
     const rows = await this.prisma.team.findMany({
-      where: { deletedAt: null, ...(q.mine ? { isActive: true, members: { some: { userId: actor.userId, deletedAt: null } } } : {}) },
+      where: {
+        deletedAt: null,
+        ...(q.mine ? { isActive: true, members: { some: { userId: actor.userId, deletedAt: null } } } : {}),
+      },
       include,
       orderBy: { name: 'asc' },
     });
@@ -135,7 +150,10 @@ export class TeamsService {
           name: dto.name.trim(),
           defaultCashKeeperId: dto.defaultCashKeeperId ?? null,
           members: {
-            create: dto.members.map((m) => ({ userId: m.userId, isDefaultTripHolder: !!m.isDefaultTripHolder })),
+            create: dto.members.map((m) => ({
+              userId: m.userId,
+              isDefaultTripHolder: !!m.isDefaultTripHolder,
+            })),
           },
         },
         include,
@@ -168,7 +186,13 @@ export class TeamsService {
       });
       await this.audit.log(
         actor,
-        { action: 'TEAM_UPDATED', entityType: 'team', entityId: id, before: snapshot(before), after: snapshot(after) },
+        {
+          action: 'TEAM_UPDATED',
+          entityType: 'team',
+          entityId: id,
+          before: snapshot(before),
+          after: snapshot(after),
+        },
         tx,
       );
       return toDto(after);
@@ -186,7 +210,9 @@ export class TeamsService {
       where: { id: { in: ids }, status: 'ACTIVE', role: { in: ['FIELD_TEAM', 'SUPER_ADMIN'] } },
     });
     if (ok !== ids.length)
-      throw new AppError('VALIDATION_ERROR', { fields: ['Anggota harus user aktif tim lapangan atau super admin'] });
+      throw new AppError('VALIDATION_ERROR', {
+        fields: ['Anggota harus user aktif tim lapangan atau super admin'],
+      });
   }
 
   private async replaceMembers(tx: Tx, teamId: string, members: TeamMemberInput[]) {

@@ -45,7 +45,10 @@ export class AreaDto {
   @ApiProperty() name!: string;
   @ApiPropertyOptional({ type: String, nullable: true }) description!: string | null;
   @ApiProperty() isActive!: boolean;
-  @ApiProperty({ type: 'integer', description: 'Jumlah kotak yang sudah memakai kode area ini; kode terkunci bila > 0' })
+  @ApiProperty({
+    type: 'integer',
+    description: 'Jumlah kotak yang sudah memakai kode area ini; kode terkunci bila > 0',
+  })
   boxSeq!: number;
   @ApiProperty() createdAt!: Date;
   @ApiProperty() updatedAt!: Date;

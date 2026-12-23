@@ -20,6 +20,7 @@ import {
   AddPhotoDto,
   BoxHistoryResponse,
   BoxPageResponse,
+  BoxPlacementListResponse,
   BoxQuery,
   BoxResponse,
   BoxStatsResponse,
@@ -29,8 +30,11 @@ import {
   DuplicateResponse,
   MapQuery,
   MapResponse,
+  MoveBoxDto,
+  PlaceBoxDto,
   QrSheetDto,
   UpdateBoxDto,
+  WithdrawBoxDto,
 } from './dto/boxes.dto';
 import { qrSheetPdf } from './qr-sheet';
 
@@ -90,7 +94,6 @@ export class BoxesController {
       'nama_tempat',
       'area',
       'status',
-      'status_data',
       'lat',
       'lng',
       'alamat',
@@ -99,7 +102,8 @@ export class BoxesController {
       'kota',
       'patokan',
       'pic',
-      'hp_pic',
+      'kontak_tempat',
+      'hp_kontak',
       'didata_oleh',
       'dibuat',
     ];
@@ -107,9 +111,8 @@ export class BoxesController {
       [
         b.code,
         b.placeName,
-        b.area.code,
+        b.area?.code,
         b.status,
-        b.dataStatus,
         b.lat,
         b.lng,
         b.address,
@@ -117,8 +120,9 @@ export class BoxesController {
         b.district,
         b.city,
         b.landmark,
-        b.picName,
-        b.picPhone,
+        b.pic?.fullName,
+        b.contactName,
+        b.contactPhone,
         b.creator.fullName,
         b.createdAt.toISOString(),
       ]
@@ -191,14 +195,59 @@ export class BoxesController {
     return { data: await this.boxes.changeStatus(actor, id, dto.status, dto.note) };
   }
 
-  @Post(':id/verify')
+  @Post(':id/place')
   @HttpCode(200)
-  @Roles('SUPER_ADMIN')
-  @Platforms('WEB')
-  @ApiOperation({ operationId: 'boxes_verify', summary: 'Tandai data kotak terverifikasi' })
+  @Roles('FIELD_TEAM')
+  @Platforms('ANDROID')
+  @ApiOperation({ operationId: 'boxes_place', summary: 'Pasang kotak dari gudang di tempat titipan' })
   @ApiOkResponse({ type: BoxResponse })
-  async verify(@CurrentActor() actor: Actor, @Param('id', ParseUUIDPipe) id: string): Promise<BoxResponse> {
-    return { data: await this.boxes.verify(actor, id) };
+  async place(
+    @CurrentActor() actor: Actor,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: PlaceBoxDto,
+  ): Promise<BoxResponse> {
+    return { data: await this.boxes.place(actor, id, dto) };
+  }
+
+  @Post(':id/withdraw')
+  @HttpCode(200)
+  @Roles('FIELD_TEAM')
+  @Platforms('ANDROID')
+  @ApiOperation({
+    operationId: 'boxes_withdraw',
+    summary: 'Tarik kotak dari tempat (isi masuk perjalanan aktif, kotak ke gudang)',
+  })
+  @ApiOkResponse({ type: BoxResponse })
+  async withdraw(
+    @CurrentActor() actor: Actor,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: WithdrawBoxDto,
+  ): Promise<BoxResponse> {
+    return { data: await this.boxes.withdraw(actor, id, dto) };
+  }
+
+  @Post(':id/move')
+  @HttpCode(200)
+  @Roles('FIELD_TEAM')
+  @Platforms('ANDROID')
+  @ApiOperation({
+    operationId: 'boxes_move',
+    summary: 'Pindahkan kotak ke tempat baru (isi masuk perjalanan aktif)',
+  })
+  @ApiOkResponse({ type: BoxResponse })
+  async move(
+    @CurrentActor() actor: Actor,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: MoveBoxDto,
+  ): Promise<BoxResponse> {
+    return { data: await this.boxes.move(actor, id, dto) };
+  }
+
+  @Get(':id/placements')
+  @ApiOperation({ operationId: 'boxes_placements', summary: 'Riwayat penempatan kotak' })
+  @ApiOkResponse({ type: BoxPlacementListResponse })
+  async placements(@Param('id', ParseUUIDPipe) id: string): Promise<BoxPlacementListResponse> {
+    return { data: await this.boxes.placements(id) };
   }
 
   @Post(':id/photos')

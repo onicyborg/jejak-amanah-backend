@@ -32,6 +32,13 @@ export const ERROR_CODES = {
     message: 'Foto dana yang dibawa wajib diambil sebelum berangkat.',
   },
   TRIP_AFTER_PHOTO_REQUIRED: { status: 422, message: 'Foto dana sesudah perjalanan wajib diambil.' },
+  BOX_ALREADY_PLACED: { status: 409, message: 'Kotak ini sedang terpasang. Tarik atau pindahkan dulu.' },
+  BOX_NOT_PLACED: { status: 409, message: 'Kotak ini tidak sedang terpasang di tempat mana pun.' },
+  ACTIVE_TRIP_REQUIRED: {
+    status: 409,
+    message:
+      'Kotak hanya bisa ditarik atau dipindah saat perjalanan sedang berjalan, supaya isinya ikut tercatat.',
+  },
   PICKUP_DUPLICATE: { status: 409, message: 'Kotak ini sudah dicatat di perjalanan ini.' },
   TRIP_NOT_EDITABLE: { status: 409, message: 'Perjalanan ini sudah selesai dan tidak bisa diubah lagi.' },
   TRIP_HAS_PICKUPS: {

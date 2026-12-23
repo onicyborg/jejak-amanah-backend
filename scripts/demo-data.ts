@@ -384,7 +384,10 @@ async function main() {
       connectionString: process.env.DATABASE_URL_MIGRATE ?? process.env.DATABASE_URL!,
     }),
   });
-  const existingSpots = await db.box.findMany({ select: { lat: true, lng: true } });
+  const existingSpots = await db.box.findMany({
+    where: { lat: { not: null }, lng: { not: null } },
+    select: { lat: true, lng: true },
+  });
 
   console.log('1. Akun');
   // Admin demo dibuat seperti seed SA pertama (wajib ganti kata sandi saat login pertama). Akun SA pemilik
@@ -458,7 +461,10 @@ async function main() {
     accountHolder: 'Yayasan Pesantren (Demo)',
   });
 
-  const taken: { lat: number; lng: number }[] = existingSpots.map((b) => ({ lat: b.lat, lng: b.lng }));
+  const taken: { lat: number; lng: number }[] = existingSpots.map((b) => ({
+    lat: b.lat!,
+    lng: b.lng!,
+  }));
   const boxes: Box[][] = [[], [], []];
   const fieldTeam = [fauzi, rudi, ilham];
   const places = [...PLACES].sort(() => Math.random() - 0.5);
@@ -483,7 +489,8 @@ async function main() {
       district: geo?.district ?? area.name,
       city: geo?.city ?? 'Banjarbaru',
       landmark: LANDMARKS[i % LANDMARKS.length],
-      picName: `Pemilik ${placeName.split(' ').slice(-1)[0]}`,
+      contactName: `Pemilik ${placeName.split(' ').slice(-1)[0]}`,
+      picUserId: tl.id,
       boxType: (['SMALL', 'MEDIUM', 'LARGE'] as const)[i % 3],
       installedAt: '2026-11-0' + ((i % 9) + 1),
       targetIntervalDays: 14,
@@ -494,9 +501,19 @@ async function main() {
       clientCreatedAt: new Date().toISOString(),
     });
     boxes[ai].push({ id: box.id, code: box.code, placeName, lat: p.lat, lng: p.lng });
-    if (i % 5 !== 4) await call(sa, 'POST', `/boxes/${box.id}/verify`); // sebagian masih draf
     process.stdout.write(`  kotak ${i + 1}/33 ${box.code}\r`);
     await sleep(1100); // geocoder: 1 permintaan per detik
+  }
+  // Stok gudang: kotak yang sudah punya kode stiker tetapi belum dipasang (area boleh kosong).
+  for (let i = 1; i <= 4; i++) {
+    await call(fieldTeam[i % 3], 'POST', '/boxes', {
+      id: uuidv7(),
+      code: `JA-GDG-${String(i).padStart(4, '0')}`,
+      ...(i % 2 ? { areaId: areaIds[i % 3] } : {}),
+      boxType: 'MEDIUM',
+      notes: 'Stok di gudang pesantren',
+      clientCreatedAt: new Date().toISOString(),
+    });
   }
   console.log('');
 

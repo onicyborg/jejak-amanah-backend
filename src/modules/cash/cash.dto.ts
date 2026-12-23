@@ -19,7 +19,9 @@ export class CashTransferDto {
 
 export class CashEventDto {
   @ApiProperty() id!: string;
-  @ApiProperty({ enum: ['OPENED', 'TRANSFER_REQUESTED', 'TRANSFERRED', 'TRANSFER_REJECTED', 'MERGED', 'COUNTED'] })
+  @ApiProperty({
+    enum: ['OPENED', 'TRANSFER_REQUESTED', 'TRANSFERRED', 'TRANSFER_REJECTED', 'MERGED', 'COUNTED'],
+  })
   event!: string;
   @ApiPropertyOptional({ type: UserBriefDto, nullable: true }) fromUser!: UserBriefDto | null;
   @ApiPropertyOptional({ type: UserBriefDto, nullable: true }) toUser!: UserBriefDto | null;
@@ -34,7 +36,11 @@ export class CashCycleDto {
   @ApiProperty({ type: UserBriefDto }) holder!: UserBriefDto;
   @ApiProperty() openedAt!: Date;
   @ApiPropertyOptional({ type: Date, nullable: true }) firstTripAt!: Date | null;
-  @ApiPropertyOptional({ type: 'integer', nullable: true, description: 'Hari sejak perjalanan pertama (FR-CASH-001)' })
+  @ApiPropertyOptional({
+    type: 'integer',
+    nullable: true,
+    description: 'Hari sejak perjalanan pertama (FR-CASH-001)',
+  })
   ageDays!: number | null;
   @ApiPropertyOptional({ type: Date, nullable: true }) countedAt!: Date | null;
   @ApiPropertyOptional({ type: String, nullable: true }) batchId!: string | null;
@@ -95,7 +101,9 @@ export class CashCycleQuery extends CursorQuery {
 }
 
 export class RequestTransferDto {
-  @ApiProperty({ description: 'Penerima kas (tim lapangan / super admin aktif)' }) @IsUUID() toUserId!: string;
+  @ApiProperty({ description: 'Penerima kas (tim lapangan / super admin aktif)' })
+  @IsUUID()
+  toUserId!: string;
   @ApiPropertyOptional({ type: String, nullable: true })
   @IsOptional()
   @Transform(trim)
@@ -106,7 +114,11 @@ export class RequestTransferDto {
 
 export class RespondTransferDto {
   @ApiProperty({ enum: ['ACCEPT', 'REJECT'] }) @IsIn(['ACCEPT', 'REJECT']) decision!: 'ACCEPT' | 'REJECT';
-  @ApiPropertyOptional({ type: String, nullable: true, description: 'Wajib saat ACCEPT, purpose CASH_TRANSFER' })
+  @ApiPropertyOptional({
+    type: String,
+    nullable: true,
+    description: 'Wajib saat ACCEPT, purpose CASH_TRANSFER',
+  })
   @IsOptional()
   @IsUUID()
   photoMediaId?: string | null;

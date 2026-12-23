@@ -53,13 +53,22 @@ describe('Users, areas, settings, audit, versi (e2e)', () => {
     const res = await http()
       .post('/api/v1/users')
       .set(sa.auth)
-      .send({ fullName: 'Pakai Username', phone: raw, username: `  ${uname.toUpperCase()} `, role: 'FIELD_TEAM' })
+      .send({
+        fullName: 'Pakai Username',
+        phone: raw,
+        username: `  ${uname.toUpperCase()} `,
+        role: 'FIELD_TEAM',
+      })
       .expect(201);
     const { user, temporaryPassword } = res.body.data;
     expect(user.username).toBe(uname);
 
     // Tanpa username tetap boleh; username yang sama ditolak.
-    await http().post('/api/v1/users').set(sa.auth).send({ fullName: 'Tanpa', phone: phone(), role: 'FIELD_TEAM' }).expect(201);
+    await http()
+      .post('/api/v1/users')
+      .set(sa.auth)
+      .send({ fullName: 'Tanpa', phone: phone(), role: 'FIELD_TEAM' })
+      .expect(201);
     const dup = await http()
       .post('/api/v1/users')
       .set(sa.auth)
@@ -163,7 +172,11 @@ describe('Users, areas, settings, audit, versi (e2e)', () => {
   it('area: tim lapangan & SA mode Tim lapangan di HP boleh tambah/ubah, bendahara tidak', async () => {
     const tl = await loginAs(app, 'FIELD_TEAM', 'ANDROID');
     const code = areaCode();
-    const created = await http().post('/api/v1/areas').set(tl.auth).send({ code, name: 'Area TL' }).expect(201);
+    const created = await http()
+      .post('/api/v1/areas')
+      .set(tl.auth)
+      .send({ code, name: 'Area TL' })
+      .expect(201);
     await http()
       .patch(`/api/v1/areas/${created.body.data.id}`)
       .set(tl.auth)

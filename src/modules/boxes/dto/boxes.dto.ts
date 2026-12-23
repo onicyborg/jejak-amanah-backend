@@ -1,4 +1,4 @@
-import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { ApiProperty, ApiPropertyOptional, OmitType } from '@nestjs/swagger';
 import { Transform, Type } from 'class-transformer';
 import {
   ArrayMaxSize,
@@ -21,8 +21,11 @@ import {
   ValidateNested,
 } from 'class-validator';
 import { CursorQuery } from '../../../common/pagination/pagination';
+import { AddPickupDto } from '../../trips/trips.dto';
 
-export const BOX_STATUSES = ['ACTIVE', 'DAMAGED', 'LOST', 'WITHDRAWN', 'INACTIVE'] as const;
+/** ACTIVE = terpasang; STORED = di gudang/belum dipasang. ACTIVE hanya lewat pasang (bukan ubah status). */
+export const BOX_STATUSES = ['ACTIVE', 'DAMAGED', 'LOST', 'STORED', 'INACTIVE'] as const;
+export const MANUAL_STATUSES = ['DAMAGED', 'LOST', 'STORED', 'INACTIVE'] as const;
 export const BOX_TYPES = ['SMALL', 'MEDIUM', 'LARGE', 'OTHER'] as const;
 export const PHOTO_KINDS = ['POSITION', 'STOREFRONT', 'CLOSEUP', 'LANDMARK'] as const;
 export type BoxStatusValue = (typeof BOX_STATUSES)[number];
@@ -35,8 +38,8 @@ export class BoxPhotoInput {
   @ApiProperty({ description: 'Media READY dengan purpose BOX' }) @IsUUID() mediaId!: string;
 }
 
-/** Field kotak yang bisa diisi saat tambah dan ubah (SRS §7 tabel boxes). */
-export class BoxFieldsDto {
+/** Field penempatan (lokasi titipan). Disalin ke kotak selama penempatan aktif. */
+export class PlacementFieldsDto {
   @ApiPropertyOptional({ example: 'Masjid Al-Ikhlas' })
   @IsOptional()
   @Transform(trim)
@@ -87,27 +90,54 @@ export class BoxFieldsDto {
   @IsString()
   @MaxLength(500)
   landmark?: string | null;
-  @ApiPropertyOptional({ type: String, nullable: true })
+  @ApiPropertyOptional({ type: String, nullable: true, description: 'Kontak di tempat titipan' })
   @IsOptional()
   @Transform(trim)
   @IsString()
   @MaxLength(120)
-  picName?: string | null;
+  contactName?: string | null;
   @ApiPropertyOptional({ type: String, nullable: true })
   @IsOptional()
   @Transform(trim)
   @IsString()
   @MaxLength(20)
-  picPhone?: string | null;
+  contactPhone?: string | null;
+  @ApiPropertyOptional({
+    type: String,
+    nullable: true,
+    example: '2026-12-01',
+    description: 'Tanggal dipasang',
+  })
+  @IsOptional()
+  @IsDateString()
+  installedAt?: string | null;
+  @ApiPropertyOptional({
+    type: String,
+    nullable: true,
+    description: 'Wajib bila ada kotak terpasang lain dalam radius duplikat (BR-25)',
+  })
+  @IsOptional()
+  @Transform(trim)
+  @IsString()
+  @MaxLength(500)
+  duplicateOverrideReason?: string | null;
+}
+
+/** Field milik kotak (benda fisik). */
+export class BoxFieldsDto extends PlacementFieldsDto {
+  @ApiPropertyOptional({ type: String, nullable: true, description: 'PIC kotak: akun aplikasi role apa pun' })
+  @IsOptional()
+  @IsUUID()
+  picUserId?: string | null;
   @ApiPropertyOptional({ enum: BOX_TYPES, nullable: true })
   @IsOptional()
   @IsIn([...BOX_TYPES, null])
   boxType?: (typeof BOX_TYPES)[number] | null;
-  @ApiPropertyOptional({ type: String, nullable: true, example: '2026-12-01' })
-  @IsOptional()
-  @IsDateString()
-  installedAt?: string | null;
-  @ApiPropertyOptional({ type: 'integer', nullable: true, description: 'Target frekuensi pengambilan (hari)' })
+  @ApiPropertyOptional({
+    type: 'integer',
+    nullable: true,
+    description: 'Target frekuensi pengambilan (hari)',
+  })
   @IsOptional()
   @IsInt()
   @Min(1)
@@ -119,29 +149,53 @@ export class BoxFieldsDto {
   @IsString()
   @MaxLength(1000)
   notes?: string | null;
-  @ApiPropertyOptional({
-    type: String,
-    nullable: true,
-    description: 'Wajib bila ada kotak aktif lain dalam radius duplikat (BR-25)',
-  })
-  @IsOptional()
-  @Transform(trim)
-  @IsString()
-  @MaxLength(500)
-  duplicateOverrideReason?: string | null;
 }
 
+const CODE_RULE = /^[A-Z0-9][A-Z0-9-]{1,29}$/;
+const CODE_MSG = 'Kode kotak 2–30 karakter: huruf, angka, tanda minus';
+
+/**
+ * Tambah kotak. Dengan lokasi (lat/lng, nama tempat, area, foto) kotak langsung terpasang; tanpa lokasi
+ * kotak masuk gudang (STORED) dan area boleh kosong, tetapi kode wajib diisi.
+ */
 export class CreateBoxDto extends BoxFieldsDto {
   @ApiProperty({ description: 'UUIDv7 dibuat klien (offline, FR-BOX-002)' }) @IsUUID('7') id!: string;
   @ApiPropertyOptional({
     type: String,
     nullable: true,
-    description: 'Kode lama dari catatan kertas; kosong = otomatis JA-{AREA}-{NNNN}',
+    description: 'Kode di stiker; kosong = otomatis JA-{AREA}-{NNNN} (butuh area)',
   })
   @IsOptional()
   @Transform(({ value }) => (typeof value === 'string' ? value.trim().toUpperCase() || null : value))
-  @Matches(/^[A-Z0-9][A-Z0-9-]{1,29}$/, { message: 'Kode kotak 2–30 karakter: huruf, angka, tanda minus' })
+  @Matches(CODE_RULE, { message: CODE_MSG })
   code?: string | null;
+  @ApiPropertyOptional({
+    type: [BoxPhotoInput],
+    description: 'Hanya bila langsung dipasang: wajib POSITION + STOREFRONT; maks. 5 (FR-BOX-009)',
+  })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(5)
+  @ValidateNested({ each: true })
+  @Type(() => BoxPhotoInput)
+  photos?: BoxPhotoInput[];
+  @ApiPropertyOptional({ description: 'Waktu dibuat di perangkat' })
+  @IsOptional()
+  @IsDateString()
+  clientCreatedAt?: string;
+}
+
+export class UpdateBoxDto extends BoxFieldsDto {
+  @ApiPropertyOptional({ description: 'Hanya SA; kode yang sudah tercetak di stiker sebaiknya tidak diubah' })
+  @IsOptional()
+  @Transform(({ value }) => (typeof value === 'string' ? value.trim().toUpperCase() : value))
+  @Matches(CODE_RULE, { message: CODE_MSG })
+  code?: string;
+}
+
+/** Pasang kotak dari gudang di tempat titipan (tim lapangan). */
+export class PlaceBoxDto extends PlacementFieldsDto {
+  @ApiProperty({ description: 'UUIDv7 penempatan dari klien (idempoten)' }) @IsUUID('7') placementId!: string;
   @ApiProperty({ example: 'Masjid Al-Ikhlas' })
   @Transform(trim)
   @IsString()
@@ -157,22 +211,45 @@ export class CreateBoxDto extends BoxFieldsDto {
   @ValidateNested({ each: true })
   @Type(() => BoxPhotoInput)
   photos!: BoxPhotoInput[];
-  @ApiPropertyOptional({ description: 'Waktu dibuat di perangkat' })
-  @IsOptional()
-  @IsDateString()
-  clientCreatedAt?: string;
 }
 
-export class UpdateBoxDto extends BoxFieldsDto {
-  @ApiPropertyOptional({ description: 'Hanya SA; kode yang sudah tercetak di stiker sebaiknya tidak diubah' })
+/** Pengambilan isi kotak saat ditarik; masuk ke perjalanan aktif penarik. */
+export class WithdrawPickupDto extends OmitType(AddPickupDto, ['boxId'] as const) {}
+
+export class WithdrawBoxDto {
+  @ApiProperty({ description: 'Alasan kotak ditarik dari tempat' })
+  @Transform(trim)
+  @IsString()
+  @Length(3, 500)
+  reason!: string;
+  @ApiPropertyOptional({
+    type: WithdrawPickupDto,
+    description: 'Wajib bila kotak belum diambil di perjalanan aktif ini; isinya ikut perjalanan',
+  })
   @IsOptional()
-  @Transform(({ value }) => (typeof value === 'string' ? value.trim().toUpperCase() : value))
-  @Matches(/^[A-Z0-9][A-Z0-9-]{1,29}$/, { message: 'Kode kotak 2–30 karakter: huruf, angka, tanda minus' })
-  code?: string;
+  @ValidateNested()
+  @Type(() => WithdrawPickupDto)
+  pickup?: WithdrawPickupDto;
+}
+
+/** Pindah = tarik dari tempat lama + pasang di tempat baru dalam satu langkah. */
+export class MoveBoxDto extends PlaceBoxDto {
+  @ApiProperty({ description: 'Alasan kotak dipindah' })
+  @Transform(trim)
+  @IsString()
+  @Length(3, 500)
+  reason!: string;
+  @ApiPropertyOptional({ type: WithdrawPickupDto })
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => WithdrawPickupDto)
+  pickup?: WithdrawPickupDto;
 }
 
 export class ChangeStatusDto {
-  @ApiProperty({ enum: BOX_STATUSES }) @IsIn(BOX_STATUSES) status!: BoxStatusValue;
+  @ApiProperty({ enum: MANUAL_STATUSES, description: 'Hanya untuk kotak yang tidak terpasang' })
+  @IsIn(MANUAL_STATUSES)
+  status!: (typeof MANUAL_STATUSES)[number];
   @ApiProperty({ description: 'Wajib (FR-BOX-008)' })
   @Transform(trim)
   @IsString()
@@ -185,11 +262,11 @@ export class AddPhotoDto extends BoxPhotoInput {}
 export class BoxQuery extends CursorQuery {
   @ApiPropertyOptional() @IsOptional() @IsUUID() areaId?: string;
   @ApiPropertyOptional({ enum: BOX_STATUSES }) @IsOptional() @IsIn(BOX_STATUSES) status?: BoxStatusValue;
-  @ApiPropertyOptional({ enum: ['DRAFT', 'VERIFIED'] })
-  @IsOptional()
-  @IsIn(['DRAFT', 'VERIFIED'])
-  dataStatus?: 'DRAFT' | 'VERIFIED';
-  @ApiPropertyOptional({ type: 'integer', description: 'Belum diambil lebih dari X hari (termasuk belum pernah)' })
+  @ApiPropertyOptional({ description: 'Kotak dengan PIC ini' }) @IsOptional() @IsUUID() picUserId?: string;
+  @ApiPropertyOptional({
+    type: 'integer',
+    description: 'Belum diambil lebih dari X hari (termasuk belum pernah)',
+  })
   @IsOptional()
   @Type(() => Number)
   @IsInt()
@@ -208,8 +285,12 @@ export class MapQuery {
   @Matches(/^-?\d+(\.\d+)?(,-?\d+(\.\d+)?){3}$/, { message: 'bbox: minLng,minLat,maxLng,maxLat' })
   bbox?: string;
   @ApiPropertyOptional() @IsOptional() @IsUUID() areaId?: string;
-  @ApiPropertyOptional({ enum: BOX_STATUSES }) @IsOptional() @IsIn(BOX_STATUSES) status?: BoxStatusValue;
-  @ApiPropertyOptional({ type: 'integer' }) @IsOptional() @Type(() => Number) @IsInt() @Min(1) notPickedDays?: number;
+  @ApiPropertyOptional({ type: 'integer' })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  notPickedDays?: number;
 }
 
 export class DuplicateQuery {
@@ -249,13 +330,32 @@ export class BoxPhotoDto {
   @ApiProperty() createdAt!: Date;
 }
 
+export class BoxPlacementRefDto {
+  @ApiProperty() id!: string;
+  @ApiProperty() placedAt!: Date;
+  @ApiProperty({ type: BoxPersonDto }) placedBy!: BoxPersonDto;
+}
+
 export class BoxDto {
   @ApiProperty() id!: string;
   @ApiProperty({ example: 'JA-BPP-0012' }) code!: string;
-  @ApiProperty() placeName!: string;
-  @ApiProperty({ type: BoxAreaDto }) area!: BoxAreaDto;
-  @ApiProperty() lat!: number;
-  @ApiProperty() lng!: number;
+  @ApiProperty({ enum: BOX_STATUSES, description: 'ACTIVE = terpasang, STORED = di gudang' }) status!: string;
+  @ApiPropertyOptional({ type: BoxPersonDto, nullable: true, description: 'PIC kotak' })
+  pic!: BoxPersonDto | null;
+  @ApiPropertyOptional({ enum: BOX_TYPES, nullable: true }) boxType!: string | null;
+  @ApiPropertyOptional({ type: 'integer', nullable: true }) targetIntervalDays!: number | null;
+  @ApiPropertyOptional({ type: String, nullable: true }) notes!: string | null;
+  @ApiPropertyOptional({ type: BoxAreaDto, nullable: true, description: 'Area penempatan aktif / terakhir' })
+  area!: BoxAreaDto | null;
+  @ApiPropertyOptional({
+    type: BoxPlacementRefDto,
+    nullable: true,
+    description: 'Penempatan aktif; null = di gudang',
+  })
+  placement!: BoxPlacementRefDto | null;
+  @ApiPropertyOptional({ type: String, nullable: true }) placeName!: string | null;
+  @ApiPropertyOptional({ type: Number, nullable: true }) lat!: number | null;
+  @ApiPropertyOptional({ type: Number, nullable: true }) lng!: number | null;
   @ApiPropertyOptional({ type: Number, nullable: true }) gpsAccuracyM!: number | null;
   @ApiPropertyOptional({ type: String, nullable: true }) address!: string | null;
   @ApiProperty({ enum: ['GOOGLE', 'MANUAL'] }) addressSource!: string;
@@ -264,23 +364,48 @@ export class BoxDto {
   @ApiPropertyOptional({ type: String, nullable: true }) district!: string | null;
   @ApiPropertyOptional({ type: String, nullable: true }) city!: string | null;
   @ApiPropertyOptional({ type: String, nullable: true }) landmark!: string | null;
-  @ApiPropertyOptional({ type: String, nullable: true }) picName!: string | null;
-  @ApiPropertyOptional({ type: String, nullable: true }) picPhone!: string | null;
-  @ApiPropertyOptional({ enum: BOX_TYPES, nullable: true }) boxType!: string | null;
+  @ApiPropertyOptional({ type: String, nullable: true, description: 'Kontak di tempat titipan' })
+  contactName!: string | null;
+  @ApiPropertyOptional({ type: String, nullable: true }) contactPhone!: string | null;
   @ApiPropertyOptional({ type: String, nullable: true, example: '2026-12-01' }) installedAt!: string | null;
-  @ApiPropertyOptional({ type: 'integer', nullable: true }) targetIntervalDays!: number | null;
-  @ApiProperty({ enum: BOX_STATUSES }) status!: string;
-  @ApiProperty({ enum: ['DRAFT', 'VERIFIED'] }) dataStatus!: string;
-  @ApiPropertyOptional({ type: BoxPersonDto, nullable: true }) verifiedBy!: BoxPersonDto | null;
-  @ApiPropertyOptional({ type: Date, nullable: true }) verifiedAt!: Date | null;
   @ApiPropertyOptional({ type: String, nullable: true }) duplicateOverrideReason!: string | null;
   @ApiPropertyOptional({ type: Date, nullable: true }) lastPickedAt!: Date | null;
-  @ApiPropertyOptional({ type: String, nullable: true }) notes!: string | null;
   @ApiProperty({ type: BoxPersonDto }) createdBy!: BoxPersonDto;
-  @ApiProperty({ type: [BoxPhotoDto], description: 'Foto aktif' }) photos!: BoxPhotoDto[];
+  @ApiProperty({ type: [BoxPhotoDto], description: 'Foto aktif (penempatan aktif)' }) photos!: BoxPhotoDto[];
   @ApiPropertyOptional({ type: Date, nullable: true }) clientCreatedAt!: Date | null;
   @ApiProperty() createdAt!: Date;
   @ApiProperty() updatedAt!: Date;
+}
+
+/** Satu penempatan (aktif atau riwayat). */
+export class BoxPlacementDto {
+  @ApiProperty() id!: string;
+  @ApiProperty({ type: BoxAreaDto }) area!: BoxAreaDto;
+  @ApiProperty() placeName!: string;
+  @ApiProperty() lat!: number;
+  @ApiProperty() lng!: number;
+  @ApiPropertyOptional({ type: String, nullable: true }) address!: string | null;
+  @ApiPropertyOptional({ type: String, nullable: true }) landmark!: string | null;
+  @ApiPropertyOptional({ type: String, nullable: true }) contactName!: string | null;
+  @ApiPropertyOptional({ type: String, nullable: true }) contactPhone!: string | null;
+  @ApiProperty() placedAt!: Date;
+  @ApiProperty({ type: BoxPersonDto }) placedBy!: BoxPersonDto;
+  @ApiPropertyOptional({ type: Date, nullable: true }) removedAt!: Date | null;
+  @ApiPropertyOptional({ type: BoxPersonDto, nullable: true }) removedBy!: BoxPersonDto | null;
+  @ApiPropertyOptional({ type: String, nullable: true }) removedReason!: string | null;
+  @ApiPropertyOptional({
+    type: String,
+    nullable: true,
+    description: 'Perjalanan tempat isi kotak dicatat saat ditarik',
+  })
+  removedTripId!: string | null;
+  @ApiProperty({ type: 'integer', description: 'Jumlah pengambilan selama penempatan ini' })
+  pickupCount!: number;
+  @ApiProperty({ type: [BoxPhotoDto] }) photos!: BoxPhotoDto[];
+}
+
+export class BoxPlacementListResponse {
+  @ApiProperty({ type: [BoxPlacementDto] }) data!: BoxPlacementDto[];
 }
 
 export class BoxResponse {
@@ -299,9 +424,12 @@ export class MapBoxDto {
   @ApiProperty() lat!: number;
   @ApiProperty() lng!: number;
   @ApiProperty({ enum: BOX_STATUSES }) status!: string;
-  @ApiProperty({ enum: ['DRAFT', 'VERIFIED'] }) dataStatus!: string;
   @ApiPropertyOptional({ type: Date, nullable: true }) lastPickedAt!: Date | null;
-  @ApiPropertyOptional({ type: 'integer', nullable: true, description: 'Target hari antar-pengambilan (F-MAP-02)' })
+  @ApiPropertyOptional({
+    type: 'integer',
+    nullable: true,
+    description: 'Target hari antar-pengambilan (F-MAP-02)',
+  })
   targetIntervalDays!: number | null;
   @ApiPropertyOptional({ type: String, nullable: true, description: 'Media foto POSITION untuk thumbnail' })
   thumbMediaId!: string | null;
@@ -335,6 +463,8 @@ export class BoxHistoryDto {
       'PHOTO_ADDED',
       'PHOTO_REPLACED',
       'VERIFIED',
+      'PLACED',
+      'REMOVED',
     ],
   })
   changeType!: string;
@@ -351,9 +481,8 @@ export class BoxHistoryResponse {
 
 export class BoxStatsDto {
   @ApiProperty({ type: 'integer' }) total!: number;
-  @ApiProperty({ type: 'integer' }) active!: number;
-  @ApiProperty({ type: 'integer' }) verified!: number;
-  @ApiProperty({ type: 'integer' }) draft!: number;
+  @ApiProperty({ type: 'integer', description: 'Terpasang' }) active!: number;
+  @ApiProperty({ type: 'integer', description: 'Di gudang' }) stored!: number;
   @ApiProperty({ type: 'integer', description: 'Didata hari ini (WIB)' }) addedToday!: number;
   @ApiProperty({ type: 'object', additionalProperties: { type: 'integer' } }) byStatus!: Record<
     string,

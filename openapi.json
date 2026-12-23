@@ -3709,21 +3709,19 @@
                 "ACTIVE",
                 "DAMAGED",
                 "LOST",
-                "WITHDRAWN",
+                "STORED",
                 "INACTIVE"
               ]
             }
           },
           {
-            "name": "dataStatus",
+            "name": "picUserId",
             "required": false,
             "in": "query",
+            "description": "Kotak dengan PIC ini",
             "schema": {
-              "type": "string",
-              "enum": [
-                "DRAFT",
-                "VERIFIED"
-              ]
+              "format": "uuid",
+              "type": "string"
             }
           },
           {
@@ -3827,21 +3825,6 @@
             "schema": {
               "format": "uuid",
               "type": "string"
-            }
-          },
-          {
-            "name": "status",
-            "required": false,
-            "in": "query",
-            "schema": {
-              "type": "string",
-              "enum": [
-                "ACTIVE",
-                "DAMAGED",
-                "LOST",
-                "WITHDRAWN",
-                "INACTIVE"
-              ]
             }
           },
           {
@@ -4000,21 +3983,19 @@
                 "ACTIVE",
                 "DAMAGED",
                 "LOST",
-                "WITHDRAWN",
+                "STORED",
                 "INACTIVE"
               ]
             }
           },
           {
-            "name": "dataStatus",
+            "name": "picUserId",
             "required": false,
             "in": "query",
+            "description": "Kotak dengan PIC ini",
             "schema": {
-              "type": "string",
-              "enum": [
-                "DRAFT",
-                "VERIFIED"
-              ]
+              "format": "uuid",
+              "type": "string"
             }
           },
           {
@@ -4210,9 +4191,9 @@
         ]
       }
     },
-    "/api/v1/boxes/{id}/verify": {
+    "/api/v1/boxes/{id}/place": {
       "post": {
-        "operationId": "boxes_verify",
+        "operationId": "boxes_place",
         "parameters": [
           {
             "name": "id",
@@ -4223,6 +4204,16 @@
             }
           }
         ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PlaceBoxDto"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": "",
@@ -4240,7 +4231,135 @@
             "bearer": []
           }
         ],
-        "summary": "Tandai data kotak terverifikasi",
+        "summary": "Pasang kotak dari gudang di tempat titipan",
+        "tags": [
+          "boxes"
+        ]
+      }
+    },
+    "/api/v1/boxes/{id}/withdraw": {
+      "post": {
+        "operationId": "boxes_withdraw",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WithdrawBoxDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BoxResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Tarik kotak dari tempat (isi masuk perjalanan aktif, kotak ke gudang)",
+        "tags": [
+          "boxes"
+        ]
+      }
+    },
+    "/api/v1/boxes/{id}/move": {
+      "post": {
+        "operationId": "boxes_move",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MoveBoxDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BoxResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Pindahkan kotak ke tempat baru (isi masuk perjalanan aktif)",
+        "tags": [
+          "boxes"
+        ]
+      }
+    },
+    "/api/v1/boxes/{id}/placements": {
+      "get": {
+        "operationId": "boxes_placements",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BoxPlacementListResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Riwayat penempatan kotak",
         "tags": [
           "boxes"
         ]
@@ -4861,7 +4980,7 @@
                 "box.list",
                 "box.create",
                 "box.edit",
-                "box.verify",
+                "box.place",
                 "trip.view",
                 "trip.run",
                 "cash.view",
@@ -9534,6 +9653,21 @@
           "data"
         ]
       },
+      "BoxPersonDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "fullName": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "fullName"
+        ]
+      },
       "BoxAreaDto": {
         "type": "object",
         "properties": {
@@ -9553,19 +9687,24 @@
           "name"
         ]
       },
-      "BoxPersonDto": {
+      "BoxPlacementRefDto": {
         "type": "object",
         "properties": {
           "id": {
             "type": "string"
           },
-          "fullName": {
+          "placedAt": {
+            "format": "date-time",
             "type": "string"
+          },
+          "placedBy": {
+            "$ref": "#/components/schemas/BoxPersonDto"
           }
         },
         "required": [
           "id",
-          "fullName"
+          "placedAt",
+          "placedBy"
         ]
       },
       "BoxPhotoDto": {
@@ -9612,17 +9751,92 @@
             "type": "string",
             "example": "JA-BPP-0012"
           },
-          "placeName": {
-            "type": "string"
+          "status": {
+            "type": "string",
+            "enum": [
+              "ACTIVE",
+              "DAMAGED",
+              "LOST",
+              "STORED",
+              "INACTIVE"
+            ],
+            "description": "ACTIVE = terpasang, STORED = di gudang"
+          },
+          "pic": {
+            "description": "PIC kotak",
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BoxPersonDto"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "boxType": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "SMALL",
+              "MEDIUM",
+              "LARGE",
+              "OTHER",
+              null
+            ]
+          },
+          "targetIntervalDays": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "notes": {
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "area": {
-            "$ref": "#/components/schemas/BoxAreaDto"
+            "description": "Area penempatan aktif / terakhir",
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BoxAreaDto"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "placement": {
+            "description": "Penempatan aktif; null = di gudang",
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BoxPlacementRefDto"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "placeName": {
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "lat": {
-            "type": "number"
+            "type": [
+              "number",
+              "null"
+            ]
           },
           "lng": {
-            "type": "number"
+            "type": [
+              "number",
+              "null"
+            ]
           },
           "gpsAccuracyM": {
             "type": [
@@ -9673,29 +9887,17 @@
               "null"
             ]
           },
-          "picName": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "picPhone": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "boxType": {
+          "contactName": {
             "type": [
               "string",
               "null"
             ],
-            "enum": [
-              "SMALL",
-              "MEDIUM",
-              "LARGE",
-              "OTHER",
-              null
+            "description": "Kontak di tempat titipan"
+          },
+          "contactPhone": {
+            "type": [
+              "string",
+              "null"
             ]
           },
           "installedAt": {
@@ -9704,46 +9906,6 @@
               "null"
             ],
             "example": "2026-12-01"
-          },
-          "targetIntervalDays": {
-            "type": [
-              "integer",
-              "null"
-            ]
-          },
-          "status": {
-            "type": "string",
-            "enum": [
-              "ACTIVE",
-              "DAMAGED",
-              "LOST",
-              "WITHDRAWN",
-              "INACTIVE"
-            ]
-          },
-          "dataStatus": {
-            "type": "string",
-            "enum": [
-              "DRAFT",
-              "VERIFIED"
-            ]
-          },
-          "verifiedBy": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/BoxPersonDto"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "verifiedAt": {
-            "format": "date-time",
-            "type": [
-              "string",
-              "null"
-            ]
           },
           "duplicateOverrideReason": {
             "type": [
@@ -9758,17 +9920,11 @@
               "null"
             ]
           },
-          "notes": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
           "createdBy": {
             "$ref": "#/components/schemas/BoxPersonDto"
           },
           "photos": {
-            "description": "Foto aktif",
+            "description": "Foto aktif (penempatan aktif)",
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/BoxPhotoDto"
@@ -9793,13 +9949,8 @@
         "required": [
           "id",
           "code",
-          "placeName",
-          "area",
-          "lat",
-          "lng",
-          "addressSource",
           "status",
-          "dataStatus",
+          "addressSource",
           "createdBy",
           "photos",
           "createdAt",
@@ -9850,15 +10001,8 @@
               "ACTIVE",
               "DAMAGED",
               "LOST",
-              "WITHDRAWN",
+              "STORED",
               "INACTIVE"
-            ]
-          },
-          "dataStatus": {
-            "type": "string",
-            "enum": [
-              "DRAFT",
-              "VERIFIED"
             ]
           },
           "lastPickedAt": {
@@ -9889,8 +10033,7 @@
           "placeName",
           "lat",
           "lng",
-          "status",
-          "dataStatus"
+          "status"
         ]
       },
       "MapResponse": {
@@ -9919,13 +10062,12 @@
             "type": "integer"
           },
           "active": {
-            "type": "integer"
+            "type": "integer",
+            "description": "Terpasang"
           },
-          "verified": {
-            "type": "integer"
-          },
-          "draft": {
-            "type": "integer"
+          "stored": {
+            "type": "integer",
+            "description": "Di gudang"
           },
           "addedToday": {
             "type": "integer",
@@ -9948,8 +10090,7 @@
         "required": [
           "total",
           "active",
-          "verified",
-          "draft",
+          "stored",
           "addedToday",
           "byStatus",
           "byArea"
@@ -10130,19 +10271,44 @@
             "maxLength": 500,
             "description": "Patokan"
           },
-          "picName": {
+          "contactName": {
             "type": [
               "string",
               "null"
             ],
-            "maxLength": 120
+            "maxLength": 120,
+            "description": "Kontak di tempat titipan"
           },
-          "picPhone": {
+          "contactPhone": {
             "type": [
               "string",
               "null"
             ],
             "maxLength": 20
+          },
+          "installedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "example": "2026-12-01",
+            "description": "Tanggal dipasang"
+          },
+          "duplicateOverrideReason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 500,
+            "description": "Wajib bila ada kotak terpasang lain dalam radius duplikat (BR-25)"
+          },
+          "picUserId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "PIC kotak: akun aplikasi role apa pun"
           },
           "boxType": {
             "enum": [
@@ -10156,13 +10322,6 @@
               "string",
               "null"
             ]
-          },
-          "installedAt": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "example": "2026-12-01"
           },
           "targetIntervalDays": {
             "type": [
@@ -10180,14 +10339,6 @@
             ],
             "maxLength": 1000
           },
-          "duplicateOverrideReason": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "maxLength": 500,
-            "description": "Wajib bila ada kotak aktif lain dalam radius duplikat (BR-25)"
-          },
           "id": {
             "type": "string",
             "format": "uuid",
@@ -10198,13 +10349,11 @@
               "string",
               "null"
             ],
-            "pattern": "^[A-Z0-9][A-Z0-9-]{1,29}$",
-            "description": "Kode lama dari catatan kertas; kosong = otomatis JA-{AREA}-{NNNN}"
+            "description": "Kode di stiker; kosong = otomatis JA-{AREA}-{NNNN} (butuh area)"
           },
           "photos": {
-            "minItems": 2,
             "maxItems": 5,
-            "description": "Wajib POSITION + STOREFRONT; maks. 5 (FR-BOX-009)",
+            "description": "Hanya bila langsung dipasang: wajib POSITION + STOREFRONT; maks. 5 (FR-BOX-009)",
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/BoxPhotoInput"
@@ -10216,12 +10365,7 @@
           }
         },
         "required": [
-          "placeName",
-          "areaId",
-          "lat",
-          "lng",
-          "id",
-          "photos"
+          "id"
         ]
       },
       "BoxResponse": {
@@ -10315,19 +10459,44 @@
             "maxLength": 500,
             "description": "Patokan"
           },
-          "picName": {
+          "contactName": {
             "type": [
               "string",
               "null"
             ],
-            "maxLength": 120
+            "maxLength": 120,
+            "description": "Kontak di tempat titipan"
           },
-          "picPhone": {
+          "contactPhone": {
             "type": [
               "string",
               "null"
             ],
             "maxLength": 20
+          },
+          "installedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "example": "2026-12-01",
+            "description": "Tanggal dipasang"
+          },
+          "duplicateOverrideReason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 500,
+            "description": "Wajib bila ada kotak terpasang lain dalam radius duplikat (BR-25)"
+          },
+          "picUserId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "PIC kotak: akun aplikasi role apa pun"
           },
           "boxType": {
             "enum": [
@@ -10341,13 +10510,6 @@
               "string",
               "null"
             ]
-          },
-          "installedAt": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "example": "2026-12-01"
           },
           "targetIntervalDays": {
             "type": [
@@ -10365,17 +10527,8 @@
             ],
             "maxLength": 1000
           },
-          "duplicateOverrideReason": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "maxLength": 500,
-            "description": "Wajib bila ada kotak aktif lain dalam radius duplikat (BR-25)"
-          },
           "code": {
             "type": "string",
-            "pattern": "^[A-Z0-9][A-Z0-9-]{1,29}$",
             "description": "Hanya SA; kode yang sudah tercetak di stiker sebaiknya tidak diubah"
           }
         }
@@ -10385,13 +10538,13 @@
         "properties": {
           "status": {
             "enum": [
-              "ACTIVE",
               "DAMAGED",
               "LOST",
-              "WITHDRAWN",
+              "STORED",
               "INACTIVE"
             ],
-            "type": "string"
+            "type": "string",
+            "description": "Hanya untuk kotak yang tidak terpasang"
           },
           "note": {
             "type": "string",
@@ -10403,6 +10556,484 @@
         "required": [
           "status",
           "note"
+        ]
+      },
+      "PlaceBoxDto": {
+        "type": "object",
+        "properties": {
+          "placeName": {
+            "type": "string",
+            "minLength": 2,
+            "maxLength": 150,
+            "example": "Masjid Al-Ikhlas"
+          },
+          "areaId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "lat": {
+            "type": "number",
+            "example": -1.2654
+          },
+          "lng": {
+            "type": "number",
+            "example": 116.8312
+          },
+          "gpsAccuracyM": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "minimum": 0
+          },
+          "address": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 500
+          },
+          "addressSource": {
+            "enum": [
+              "GOOGLE",
+              "MANUAL"
+            ],
+            "type": "string"
+          },
+          "googlePlaceId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 255
+          },
+          "village": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 100,
+            "description": "Kelurahan"
+          },
+          "district": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 100,
+            "description": "Kecamatan"
+          },
+          "city": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 100
+          },
+          "landmark": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 500,
+            "description": "Patokan"
+          },
+          "contactName": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 120,
+            "description": "Kontak di tempat titipan"
+          },
+          "contactPhone": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 20
+          },
+          "installedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "example": "2026-12-01",
+            "description": "Tanggal dipasang"
+          },
+          "duplicateOverrideReason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 500,
+            "description": "Wajib bila ada kotak terpasang lain dalam radius duplikat (BR-25)"
+          },
+          "placementId": {
+            "type": "string",
+            "format": "uuid",
+            "description": "UUIDv7 penempatan dari klien (idempoten)"
+          },
+          "photos": {
+            "minItems": 2,
+            "maxItems": 5,
+            "description": "Wajib POSITION + STOREFRONT; maks. 5 (FR-BOX-009)",
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BoxPhotoInput"
+            }
+          }
+        },
+        "required": [
+          "placeName",
+          "areaId",
+          "lat",
+          "lng",
+          "placementId",
+          "photos"
+        ]
+      },
+      "WithdrawPickupDto": {
+        "type": "object",
+        "properties": {
+          "lat": {
+            "type": "number",
+            "format": "double"
+          },
+          "lng": {
+            "type": "number",
+            "format": "double"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "UUIDv7 dari HP"
+          },
+          "pickedAt": {
+            "type": "string"
+          },
+          "accuracyM": {
+            "type": "number",
+            "minimum": 0,
+            "format": "float"
+          },
+          "isMockLocation": {
+            "type": "boolean"
+          },
+          "condition": {
+            "enum": [
+              "NORMAL",
+              "EMPTY",
+              "DAMAGED",
+              "LOST",
+              "PLACE_CLOSED",
+              "RELOCATED"
+            ],
+            "type": "string"
+          },
+          "photoMediaId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Foto kotak, purpose PICKUP (F-TRP-07)"
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 500
+          }
+        },
+        "required": [
+          "id",
+          "pickedAt",
+          "condition"
+        ]
+      },
+      "WithdrawBoxDto": {
+        "type": "object",
+        "properties": {
+          "reason": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 500,
+            "description": "Alasan kotak ditarik dari tempat"
+          },
+          "pickup": {
+            "description": "Wajib bila kotak belum diambil di perjalanan aktif ini; isinya ikut perjalanan",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/WithdrawPickupDto"
+              }
+            ]
+          }
+        },
+        "required": [
+          "reason"
+        ]
+      },
+      "MoveBoxDto": {
+        "type": "object",
+        "properties": {
+          "placeName": {
+            "type": "string",
+            "minLength": 2,
+            "maxLength": 150,
+            "example": "Masjid Al-Ikhlas"
+          },
+          "areaId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "lat": {
+            "type": "number",
+            "example": -1.2654
+          },
+          "lng": {
+            "type": "number",
+            "example": 116.8312
+          },
+          "gpsAccuracyM": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "minimum": 0
+          },
+          "address": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 500
+          },
+          "addressSource": {
+            "enum": [
+              "GOOGLE",
+              "MANUAL"
+            ],
+            "type": "string"
+          },
+          "googlePlaceId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 255
+          },
+          "village": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 100,
+            "description": "Kelurahan"
+          },
+          "district": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 100,
+            "description": "Kecamatan"
+          },
+          "city": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 100
+          },
+          "landmark": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 500,
+            "description": "Patokan"
+          },
+          "contactName": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 120,
+            "description": "Kontak di tempat titipan"
+          },
+          "contactPhone": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 20
+          },
+          "installedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "example": "2026-12-01",
+            "description": "Tanggal dipasang"
+          },
+          "duplicateOverrideReason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 500,
+            "description": "Wajib bila ada kotak terpasang lain dalam radius duplikat (BR-25)"
+          },
+          "placementId": {
+            "type": "string",
+            "format": "uuid",
+            "description": "UUIDv7 penempatan dari klien (idempoten)"
+          },
+          "photos": {
+            "minItems": 2,
+            "maxItems": 5,
+            "description": "Wajib POSITION + STOREFRONT; maks. 5 (FR-BOX-009)",
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BoxPhotoInput"
+            }
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 500,
+            "description": "Alasan kotak dipindah"
+          },
+          "pickup": {
+            "$ref": "#/components/schemas/WithdrawPickupDto"
+          }
+        },
+        "required": [
+          "placeName",
+          "areaId",
+          "lat",
+          "lng",
+          "placementId",
+          "photos",
+          "reason"
+        ]
+      },
+      "BoxPlacementDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "area": {
+            "$ref": "#/components/schemas/BoxAreaDto"
+          },
+          "placeName": {
+            "type": "string"
+          },
+          "lat": {
+            "type": "number"
+          },
+          "lng": {
+            "type": "number"
+          },
+          "address": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "landmark": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "contactName": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "contactPhone": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "placedAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "placedBy": {
+            "$ref": "#/components/schemas/BoxPersonDto"
+          },
+          "removedAt": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "removedBy": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BoxPersonDto"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "removedReason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "removedTripId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Perjalanan tempat isi kotak dicatat saat ditarik"
+          },
+          "pickupCount": {
+            "type": "integer",
+            "description": "Jumlah pengambilan selama penempatan ini"
+          },
+          "photos": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BoxPhotoDto"
+            }
+          }
+        },
+        "required": [
+          "id",
+          "area",
+          "placeName",
+          "lat",
+          "lng",
+          "placedAt",
+          "placedBy",
+          "pickupCount",
+          "photos"
+        ]
+      },
+      "BoxPlacementListResponse": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BoxPlacementDto"
+            }
+          }
+        },
+        "required": [
+          "data"
         ]
       },
       "AddPhotoDto": {
@@ -10443,7 +11074,9 @@
               "STATUS_CHANGED",
               "PHOTO_ADDED",
               "PHOTO_REPLACED",
-              "VERIFIED"
+              "VERIFIED",
+              "PLACED",
+              "REMOVED"
             ]
           },
           "before": {

@@ -39,7 +39,15 @@ describe('Perjalanan, kas lapangan & penghitungan (e2e)', () => {
     const code = `JA-T-${letters(6)}`;
     const creator = (await prisma.user.findFirst({ select: { id: true } }))!.id;
     return prisma.box.create({
-      data: { id: uuidv7(), code, placeName: `Kotak ${code}`, areaId, ...at, createdBy: creator },
+      data: {
+        id: uuidv7(),
+        code,
+        placeName: `Kotak ${code}`,
+        areaId,
+        ...at,
+        status: 'ACTIVE',
+        createdBy: creator,
+      },
     });
   }
 

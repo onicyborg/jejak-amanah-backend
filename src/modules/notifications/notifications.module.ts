@@ -14,7 +14,14 @@ import {
   Put,
   Query,
 } from '@nestjs/common';
-import { ApiBearerAuth, ApiOkResponse, ApiOperation, ApiProperty, ApiPropertyOptional, ApiTags } from '@nestjs/swagger';
+import {
+  ApiBearerAuth,
+  ApiOkResponse,
+  ApiOperation,
+  ApiProperty,
+  ApiPropertyOptional,
+  ApiTags,
+} from '@nestjs/swagger';
 import { Transform } from 'class-transformer';
 import { IsBoolean, IsOptional, IsString, MaxLength } from 'class-validator';
 import type { Job, Queue } from 'bullmq';
@@ -148,7 +155,10 @@ export class NotificationsService {
 
   /** User aktif dengan role tertentu (mis. semua SA untuk peringatan). */
   async usersWithRole(tx: Tx, roles: ('SUPER_ADMIN' | 'TREASURER' | 'FIELD_TEAM')[]) {
-    const rows = await tx.user.findMany({ where: { role: { in: roles }, status: 'ACTIVE' }, select: { id: true } });
+    const rows = await tx.user.findMany({
+      where: { role: { in: roles }, status: 'ACTIVE' },
+      select: { id: true },
+    });
     return rows.map((r) => r.id);
   }
 
@@ -259,7 +269,10 @@ export class FcmTokenController {
   @Put('fcm-token')
   @AccountSetup()
   @HttpCode(204)
-  @ApiOperation({ operationId: 'auth_setFcmToken', summary: 'Daftarkan token FCM perangkat ini (FR-NTF-001)' })
+  @ApiOperation({
+    operationId: 'auth_setFcmToken',
+    summary: 'Daftarkan token FCM perangkat ini (FR-NTF-001)',
+  })
   async set(@CurrentActor() actor: Actor, @Body() dto: FcmTokenDto) {
     await this.notifications.setFcmToken(actor, dto.token ?? null);
   }

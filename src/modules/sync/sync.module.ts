@@ -29,7 +29,7 @@ import { PrismaService } from '../../common/prisma/prisma.service';
 import { REDIS } from '../../common/redis/redis.module';
 import { MediaModule } from '../media/media.module';
 import { BoxesModule } from '../boxes/boxes.module';
-import { BoxesService, toBoxDto } from '../boxes/boxes.service';
+import { boxInclude, BoxesService, toBoxDto } from '../boxes/boxes.service';
 import { AddPhotoDto, BoxDto, ChangeStatusDto, CreateBoxDto, UpdateBoxDto } from '../boxes/dto/boxes.dto';
 import { AreaDto } from '../areas/areas.dto';
 
@@ -170,12 +170,7 @@ export class SyncService {
       where,
       orderBy: [{ updatedAt: 'asc' }, { id: 'asc' }],
       take: PULL_LIMIT + 1,
-      include: {
-        area: { select: { id: true, code: true, name: true } },
-        creator: { select: { id: true, fullName: true } },
-        verifier: { select: { id: true, fullName: true } },
-        photos: { where: { isActive: true }, orderBy: { createdAt: 'asc' } },
-      },
+      include: boxInclude,
     });
     const page = rows.slice(0, PULL_LIMIT);
     const last = page[page.length - 1];

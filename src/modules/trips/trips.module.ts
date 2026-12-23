@@ -151,9 +151,15 @@ export class TripsController {
   @Post(':id/keeper-confirm')
   @HttpCode(200)
   @Roles('FIELD_TEAM')
-  @ApiOperation({ operationId: 'trips_keeperConfirm', summary: 'Penyimpan kas menyatakan kas sudah diterima' })
+  @ApiOperation({
+    operationId: 'trips_keeperConfirm',
+    summary: 'Penyimpan kas menyatakan kas sudah diterima',
+  })
   @ApiOkResponse({ type: TripResponse })
-  async keeperConfirm(@CurrentActor() actor: Actor, @Param('id', ParseUUIDPipe) id: string): Promise<TripResponse> {
+  async keeperConfirm(
+    @CurrentActor() actor: Actor,
+    @Param('id', ParseUUIDPipe) id: string,
+  ): Promise<TripResponse> {
     return { data: await this.trips.keeperConfirm(actor, id) };
   }
 }
@@ -170,7 +176,11 @@ export class TripsWorker extends WorkerHost implements OnApplicationBootstrap {
 
   async onApplicationBootstrap() {
     if (process.env.JEJAK_TEST === '1') return;
-    await this.queue.upsertJobScheduler('confirm-timeout', { every: 15 * 60_000 }, { name: 'confirm-timeout' });
+    await this.queue.upsertJobScheduler(
+      'confirm-timeout',
+      { every: 15 * 60_000 },
+      { name: 'confirm-timeout' },
+    );
   }
 
   async process() {

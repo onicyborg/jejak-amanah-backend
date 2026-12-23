@@ -70,8 +70,7 @@ function uniqueFields(e: PrismaKnownError): Record<string, unknown> {
   const target = e.meta?.target;
   const cause = (
     e.meta?.driverAdapterError as
-      | { cause?: { table?: string; constraint?: { fields?: string[]; index?: string } } }
-      | undefined
+      { cause?: { table?: string; constraint?: { fields?: string[]; index?: string } } } | undefined
   )?.cause;
   const fields = Array.isArray(target)
     ? target

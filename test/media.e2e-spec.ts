@@ -108,7 +108,8 @@ describe('Media & geocoding (e2e)', () => {
         JSON.stringify({
           osm_type: 'way',
           osm_id: 373555679,
-          display_name: 'Jl. Uji No. 1, Telaga Sari, Balikpapan Kota, Balikpapan, Kalimantan Timur, 76121, Indonesia',
+          display_name:
+            'Jl. Uji No. 1, Telaga Sari, Balikpapan Kota, Balikpapan, Kalimantan Timur, 76121, Indonesia',
           address: {
             road: 'Jl. Uji',
             village: 'Telaga Sari',
@@ -139,28 +140,31 @@ describe('Media & geocoding (e2e)', () => {
       cfg.mockRestore();
     }
 
-
     // Nominatim tanpa nama jalan → nama jalan terdekat dari Photon ditambahkan di depan.
     const lat2 = -3.4 - Math.random() / 10;
-    const cfg2 = jest.spyOn(config, 'get').mockImplementation(((k: string) =>
-      k === 'GEOCODING_URL'
-        ? 'https://nominatim.contoh'
-        : k === 'PHOTON_URL'
-          ? 'https://photon.contoh'
-          : realGet(k)) as never);
-    const spy2 = jest.spyOn(global, 'fetch').mockImplementation((async (u: URL) =>
-      new Response(
-        JSON.stringify(
-          String(u).includes('photon')
-            ? { features: [{ properties: { type: 'street', name: 'Jalan Raya Palam' } }] }
-            : {
-                osm_type: 'way',
-                osm_id: 1,
-                display_name: 'Banjarbaru, Kalimantan Selatan, 70731, Indonesia',
-                address: { city: 'Banjarbaru' },
-              },
-        ),
-      )) as never);
+    const cfg2 = jest
+      .spyOn(config, 'get')
+      .mockImplementation(((k: string) =>
+        k === 'GEOCODING_URL'
+          ? 'https://nominatim.contoh'
+          : k === 'PHOTON_URL'
+            ? 'https://photon.contoh'
+            : realGet(k)) as never);
+    const spy2 = jest.spyOn(global, 'fetch').mockImplementation(
+      (async (u: URL) =>
+        new Response(
+          JSON.stringify(
+            String(u).includes('photon')
+              ? { features: [{ properties: { type: 'street', name: 'Jalan Raya Palam' } }] }
+              : {
+                  osm_type: 'way',
+                  osm_id: 1,
+                  display_name: 'Banjarbaru, Kalimantan Selatan, 70731, Indonesia',
+                  address: { city: 'Banjarbaru' },
+                },
+          ),
+        )) as never,
+    );
     try {
       await new Promise((r) => setTimeout(r, 1200)); // giliran 1 permintaan/detik
       const res = await http()

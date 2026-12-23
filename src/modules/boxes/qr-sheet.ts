@@ -15,7 +15,9 @@ const NAVY = '#1E3A5F';
 export const qrPayload = (boxId: string) => `JA:BOX:${boxId}`;
 
 /** PDF A4 berisi stiker QR 3 × 7 per halaman (ukuran label 70 × 42,3 mm). */
-export async function qrSheetPdf(boxes: { id: string; code: string; placeName: string }[]): Promise<Buffer> {
+export async function qrSheetPdf(
+  boxes: { id: string; code: string; placeName: string | null }[],
+): Promise<Buffer> {
   const doc = new PDFDocument({ size: 'A4', margin: 0, info: { Title: 'Stiker QR Jejak Amanah' } });
   doc.registerFont('body', join(FONTS, 'PlusJakartaSans-Regular.ttf'));
   doc.registerFont('bold', join(FONTS, 'PlusJakartaSans-Bold.ttf'));
@@ -55,7 +57,7 @@ export async function qrSheetPdf(boxes: { id: string; code: string; placeName: s
       .font('body')
       .fontSize(7.5)
       .fillColor('#334155')
-      .text(b.placeName, tx, y + 19 * MM, { width: tw, height: 13 * MM, ellipsis: true });
+      .text(b.placeName ?? '', tx, y + 19 * MM, { width: tw, height: 13 * MM, ellipsis: true });
     doc
       .font('body')
       .fontSize(6)
