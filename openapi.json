@@ -4875,6 +4875,7 @@
                 "alert.view",
                 "user.manage",
                 "master.manage",
+                "area.manage",
                 "settings.manage",
                 "audit.view"
               ]

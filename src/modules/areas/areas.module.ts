@@ -11,7 +11,7 @@ import {
   Query,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiCreatedResponse, ApiOkResponse, ApiOperation, ApiTags } from '@nestjs/swagger';
-import { CurrentActor, Platforms, Roles } from '../../common/auth/access';
+import { CurrentActor, Roles } from '../../common/auth/access';
 import type { Actor } from '../../common/auth/actor';
 import { AuditService } from '../../common/audit/audit.service';
 import { AppError } from '../../common/errors/app-error';
@@ -117,9 +117,10 @@ export class AreasController {
     return { data: await this.areas.list(q) };
   }
 
+  // Area dikelola SA di web dan tim lapangan di Android (SA mode Tim lapangan ikut, BR-32).
+  // Tim lapangan hanya ada di Android, jadi peran saja sudah cukup membatasi platform.
   @Post()
-  @Roles('SUPER_ADMIN')
-  @Platforms('WEB')
+  @Roles('SUPER_ADMIN', 'FIELD_TEAM')
   @ApiOperation({ operationId: 'areas_create', summary: 'Tambah area' })
   @ApiCreatedResponse({ type: AreaResponse })
   async create(@CurrentActor() actor: Actor, @Body() dto: CreateAreaDto): Promise<AreaResponse> {
@@ -127,8 +128,7 @@ export class AreasController {
   }
 
   @Patch(':id')
-  @Roles('SUPER_ADMIN')
-  @Platforms('WEB')
+  @Roles('SUPER_ADMIN', 'FIELD_TEAM')
   @ApiOperation({ operationId: 'areas_update', summary: 'Ubah atau nonaktifkan area' })
   @ApiOkResponse({ type: AreaResponse })
   async update(

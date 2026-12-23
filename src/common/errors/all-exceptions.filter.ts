@@ -68,10 +68,25 @@ function isUniqueViolation(e: unknown): e is PrismaKnownError {
 
 function uniqueFields(e: PrismaKnownError): Record<string, unknown> {
   const target = e.meta?.target;
-  const cause = (e.meta?.driverAdapterError as { cause?: { constraint?: { fields?: string[] } } } | undefined)
-    ?.cause;
-  const fields = Array.isArray(target) ? target : (cause?.constraint?.fields ?? []);
+  const cause = (
+    e.meta?.driverAdapterError as
+      | { cause?: { table?: string; constraint?: { fields?: string[]; index?: string } } }
+      | undefined
+  )?.cause;
+  const fields = Array.isArray(target)
+    ? target
+    : (cause?.constraint?.fields ?? fieldsFromIndex(cause?.constraint?.index, cause?.table));
   return { fields: fields.map((f) => String(f).replace(/"/g, '')) };
+}
+
+/**
+ * Adapter pg hanya menyebut nama indeks unik, mis. `users_username_key`. Ambil nama kolomnya
+ * (`username`) supaya klien tahu field mana yang bentrok. Indeks buatan sendiri dibiarkan kosong.
+ */
+function fieldsFromIndex(index?: string, table?: string): string[] {
+  if (!index || !table || !index.startsWith(`${table}_`) || !index.endsWith('_key')) return [];
+  const column = index.slice(table.length + 1, -'_key'.length);
+  return [column.replace(/_([a-z])/g, (_, c: string) => c.toUpperCase())];
 }
 
 @Catch()

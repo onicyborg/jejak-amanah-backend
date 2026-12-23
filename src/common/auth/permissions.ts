@@ -24,6 +24,7 @@ export const PERMISSIONS = [
   'alert.view',
   'user.manage',
   'master.manage',
+  'area.manage',
   'settings.manage',
   'audit.view',
 ] as const;
@@ -55,6 +56,7 @@ const ANDROID: Partial<Record<UserRole, readonly Permission[]>> = {
     'box.list',
     'box.create',
     'box.edit',
+    'area.manage',
     'trip.view',
     'trip.run',
     'cash.view',

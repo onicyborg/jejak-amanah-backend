@@ -44,6 +44,49 @@ describe('Users, areas, settings, audit, versi (e2e)', () => {
       .send({ fullName: 'Dobel', phone: raw, role: 'TREASURER' });
     expect(dup.status).toBe(409);
     expect(dup.body.error.code).toBe('ALREADY_EXISTS');
+    expect(dup.body.error.details.fields).toEqual(['phone']);
+  });
+
+  it('username opsional & unik; login bisa pakai username atau nomor HP (FR-USR-001, FR-AUTH-001)', async () => {
+    const uname = `uji.${Math.floor(Math.random() * 1e9)}`;
+    const raw = phone();
+    const res = await http()
+      .post('/api/v1/users')
+      .set(sa.auth)
+      .send({ fullName: 'Pakai Username', phone: raw, username: `  ${uname.toUpperCase()} `, role: 'FIELD_TEAM' })
+      .expect(201);
+    const { user, temporaryPassword } = res.body.data;
+    expect(user.username).toBe(uname);
+
+    // Tanpa username tetap boleh; username yang sama ditolak.
+    await http().post('/api/v1/users').set(sa.auth).send({ fullName: 'Tanpa', phone: phone(), role: 'FIELD_TEAM' }).expect(201);
+    const dup = await http()
+      .post('/api/v1/users')
+      .set(sa.auth)
+      .send({ fullName: 'Kembar', phone: phone(), username: uname, role: 'FIELD_TEAM' })
+      .expect(409);
+    expect(dup.body.error.code).toBe('ALREADY_EXISTS');
+    expect(dup.body.error.details.fields).toContain('username');
+    await http()
+      .post('/api/v1/users')
+      .set(sa.auth)
+      .send({ fullName: 'Salah', phone: phone(), username: 'a b', role: 'FIELD_TEAM' })
+      .expect(400);
+
+    for (const identifier of [uname, uname.toUpperCase(), raw]) {
+      await http()
+        .post('/api/v1/auth/login')
+        .send({ identifier, password: temporaryPassword, device: device('ANDROID') })
+        .expect(200);
+    }
+
+    // Username bisa diganti dan dikosongkan; setelah dikosongkan tidak bisa dipakai login.
+    await http().patch(`/api/v1/users/${user.id}`).set(sa.auth).send({ username: '' }).expect(200);
+    expect((await prisma.user.findUniqueOrThrow({ where: { id: user.id } })).username).toBeNull();
+    await http()
+      .post('/api/v1/auth/login')
+      .send({ identifier: uname, password: temporaryPassword, device: device('ANDROID') })
+      .expect(401);
   });
 
   it('nonaktifkan user mencabut sesinya; tidak bisa menonaktifkan diri sendiri (FR-USR-004)', async () => {
@@ -80,7 +123,6 @@ describe('Users, areas, settings, audit, versi (e2e)', () => {
       const saHp = await loginAs(app, 'SUPER_ADMIN', 'ANDROID', { mode });
       for (const call of [
         http().get('/api/v1/users').set(saHp.auth),
-        http().post('/api/v1/areas').set(saHp.auth).send({ code: 'XX', name: 'X' }),
         http().get('/api/v1/settings').set(saHp.auth),
       ]) {
         const res = await call;
@@ -116,6 +158,34 @@ describe('Users, areas, settings, audit, versi (e2e)', () => {
     const tl = await loginAs(app, 'FIELD_TEAM', 'ANDROID');
     const list = await http().get('/api/v1/areas?activeOnly=true').set(tl.auth).expect(200);
     expect(list.body.data.find((a: { code: string }) => a.code === code)).toBeUndefined();
+  });
+
+  it('area: tim lapangan & SA mode Tim lapangan di HP boleh tambah/ubah, bendahara tidak', async () => {
+    const tl = await loginAs(app, 'FIELD_TEAM', 'ANDROID');
+    const code = areaCode();
+    const created = await http().post('/api/v1/areas').set(tl.auth).send({ code, name: 'Area TL' }).expect(201);
+    await http()
+      .patch(`/api/v1/areas/${created.body.data.id}`)
+      .set(tl.auth)
+      .send({ name: 'Area TL baru', isActive: false })
+      .expect(200);
+    const audit = await app
+      .get(PrismaService)
+      .auditLog.findFirst({ where: { entityId: created.body.data.id, action: 'AREA_UPDATED' } });
+    expect(audit?.actorId).toBe(tl.user.id);
+
+    const saTl = await loginAs(app, 'SUPER_ADMIN', 'ANDROID', { mode: 'FIELD_TEAM' });
+    await http().post('/api/v1/areas').set(saTl.auth).send({ code: areaCode(), name: 'Area SA' }).expect(201);
+
+    for (const bnd of [
+      await loginAs(app, 'TREASURER', 'ANDROID'),
+      await loginAs(app, 'TREASURER', 'WEB'),
+      await loginAs(app, 'SUPER_ADMIN', 'ANDROID', { mode: 'TREASURER' }),
+    ]) {
+      const res = await http().post('/api/v1/areas').set(bnd.auth).send({ code: areaCode(), name: 'X' });
+      expect(res.status).toBe(403);
+      expect(res.body.error.code).toBe('FORBIDDEN');
+    }
   });
 
   it('pengaturan: nilai divalidasi dan perubahan tercatat (W16)', async () => {
