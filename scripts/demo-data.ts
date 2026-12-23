@@ -54,7 +54,10 @@ async function call<T = any>(
     },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
-  const json = res.status === 204 ? null : await res.json().catch(() => null);
+  const json = (res.status === 204 ? null : await res.json().catch(() => null)) as {
+    data?: T;
+    error?: unknown;
+  } | null;
   if (!res.ok) throw new Error(`${method} ${path} → ${res.status} ${JSON.stringify(json?.error ?? json)}`);
   return json?.data as T;
 }
